@@ -10,8 +10,30 @@ from time import perf_counter
 import numpy as np
 import warp as wp
 
-from .cylinder import run
 from .device import resolve
+from .solver import Solver
+
+
+def run(n=96, steps=30, iters=6, device="auto"):
+    if type(steps) is not int or steps < 1:
+        raise ValueError("steps must be positive")
+    model = Solver(device=device, n=n, iters=iters)
+    initial = model.diagnostics()["slip"]
+    model.rollout(np.zeros(steps))
+    r = model.diagnostics()
+    return dict(
+        device=str(model.device),
+        backend=model.xp.__name__,
+        backend_version=model.xp.__version__,
+        n=n,
+        steps=steps,
+        iters=iters,
+        Re0=0.1 * n / 4 / model.nu,
+        initial_slip=initial,
+        final_slip=r["slip"],
+        max_div=r["max_div"],
+        mean_u=r["mean_u"],
+    )
 
 
 def main():

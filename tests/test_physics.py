@@ -4,9 +4,9 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from warp_fsi.cylinder import run
+from warp_fsi import Solver
+from warp_fsi.benchmark import run
 from warp_fsi.device import resolve
-from warp_fsi.structure import Oscillator
 
 REFERENCE = json.loads((Path(__file__).parents[1] / "results/smoke.json").read_text())
 
@@ -21,20 +21,30 @@ def test_periodic_cylinder(device, ref):
 
 
 def test_free_vibration(device):
-    model = Oscillator(dt=0.01)
-    q, _, _ = model.rollout([1.0, 0.0], np.zeros(100), device=device)
+    model = Solver(mode="oscillator", dt=0.01, device=device, initial=(1.0, 0.0))
+    state, _, _ = model.rollout(np.zeros(100))
+    q = np.array([state.y, state.velocity])
     np.testing.assert_allclose(q, [np.cos(1.0), -np.sin(1.0)], atol=1.0e-5)
     assert q @ q == pytest.approx(1.0, abs=1.0e-12)
 
 
 @pytest.mark.parametrize("steps", [1, 8, 32])
 def test_directional_derivative(device, steps):
-    model = Oscillator(mass=2.0, damping=0.1, stiffness=3.0, dt=0.05)
+    model = Solver(
+        mode="oscillator",
+        device=device,
+        initial=(0.4, -0.3),
+        mass=2.0,
+        damping=0.1,
+        stiffness=3.0,
+        dt=0.05,
+    )
     rng = np.random.default_rng(7)
     a, d = rng.normal(size=(2, steps))
 
     def evaluate(f, grad=False):
-        return model.rollout([0.4, -0.3], f, device=device, gradient=grad)
+        model.reset()
+        return model.rollout(f, gradient=grad)
 
     _, _, g = evaluate(a, True)
     eps = 1.0e-5
@@ -49,7 +59,7 @@ def test_invalid_inputs():
     with pytest.raises(ValueError):
         run(n=0)
     with pytest.raises(ValueError):
-        Oscillator(mass=0)
+        Solver(mode="oscillator", mass=0, device="cpu")
 
 
 def test_report_is_portable_and_never_overwrites(device, tmp_path, monkeypatch):
