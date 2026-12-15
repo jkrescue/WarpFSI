@@ -112,3 +112,9 @@ def _objective(
     q: wp.array(dtype=wp.vec2d), dt: wp.float64, cost: wp.array(dtype=wp.float64)
 ):
     wp.atomic_add(cost, 0, dt * q[0][0] * q[0][0])
+
+
+@wp.kernel
+def feedback(q: Body, gains: Vector, i: int, force: Vector):
+    """Smooth, unit-bounded damping force evaluated at the current state."""
+    force[0] = -wp.tanh(gains[i] * q[0][1])

@@ -6,6 +6,7 @@ from dataclasses import dataclass
 import numpy as np
 import warp as wp
 
+from . import _checkpoint
 from . import _kernels as K
 from ._projection import OutletProjection, Projection, divergence
 from .device import resolve
@@ -217,8 +218,77 @@ class Solver:
     def step(self, action=0.0):
         return self.rollout([action])[0]
 
-    def rollout(self, actions, *, gradient=False):
-        """Return terminal state, integral of y² and optional action gradient."""
+    def save(self, path):
+        """Write a new, device-independent restart file."""
+        with self._scope():
+            _checkpoint.save(self, path)
+
+    def load(self, path):
+        """Restore physical state and diagnostics without re-projecting."""
+        with self._scope():
+            _checkpoint.load(self, path)
+        return self.state
+
+    def _capture(self):
+        # State arrays are replaced, never mutated by a physical step.
+        outlet = self.project.outlet if self.inlet and self.u is not None else None
+        return self.index, self.q, self.u, self.geometry, self.impulses, outlet
+
+    def _restore(self, frame):
+        self.index, self.q, self.u, self.geometry, self.impulses, outlet = frame
+        if self.inlet and self.u is not None:
+            self.project.outlet = outlet
+
+    def _advance_block(self, values, grad, feedback, seed=None):
+        a = wp.array(values, dtype=wp.float64, requires_grad=grad)
+        cost = wp.zeros(1, dtype=wp.float64, requires_grad=grad)
+        tape = wp.Tape() if grad else None
+        with tape or nullcontext():
+            for i in range(len(values)):
+                if feedback:
+                    force = wp.empty(1, dtype=wp.float64, requires_grad=grad)
+                    wp.launch(K.feedback, 1, inputs=[self.q, a, i], outputs=[force])
+                    self._step(force, 0, tape)
+                else:
+                    self._step(a, i, tape)
+                if self.dynamic or self.mode == "prescribed":
+                    wp.launch(K._objective, 1, inputs=[self.q, self.dt], outputs=[cost])
+        if grad:
+            final = [self.q] if self.u is None else [self.q, self.u]
+            tape.backward(loss=cost, grads=dict(zip(final, seed)) if seed else None)
+        return float(cost.numpy()[0]), a.grad.numpy().copy() if grad else None
+
+    def _segmented(self, values, interval, feedback):
+        # Retain only block inputs. Rebuild one tape at a time in reverse order.
+        frames = []
+        total = 0.0
+        for i in range(0, len(values), interval):
+            frames.append((i, self.index, self.q, self.u))
+            total += self._advance_block(values[i : i + interval], False, feedback)[0]
+        terminal = self._capture()
+        deriv = np.empty_like(values)
+        seed = None
+        while frames:
+            i, self.index, q, u = frames.pop()
+            self.q = wp.clone(q, requires_grad=True)
+            self.u = wp.clone(u, requires_grad=True) if u is not None else None
+            initial = [self.q] if u is None else [self.q, self.u]
+            block = values[i : i + interval]
+            _, deriv[i : i + interval] = self._advance_block(
+                block, True, feedback, seed
+            )
+            seed = [a.grad for a in initial]
+        self._restore(terminal)
+        return total, deriv
+
+    def rollout(
+        self, actions, *, gradient=False, checkpoint_interval=None, feedback=False
+    ):
+        """Advance direct inputs or per-step damping gains F=-tanh(gain*v).
+        Gradients refer to the supplied sequence. Sum for a shared gain.
+        """
+        if type(feedback) is not bool or (feedback and not self.dynamic):
+            raise ValueError("Feedback requires a dynamic body")
         values = np.asarray(actions, dtype=float)
         if values.ndim != 1 or not values.size or not np.isfinite(values).all():
             raise ValueError("Expected finite nonempty action vector")
@@ -226,29 +296,40 @@ class Solver:
             gradient or (self.mode != "prescribed" and values.any())
         ):
             raise ValueError("Force and gradient require coupled or oscillator mode")
+        if checkpoint_interval is not None and (
+            not gradient
+            or type(checkpoint_interval) is not int
+            or checkpoint_interval < 1
+        ):
+            raise ValueError("A positive checkpoint_interval requires gradient=True")
         with self._scope():
-            a = wp.array(values, dtype=wp.float64, requires_grad=gradient)
-            cost = wp.zeros(1, dtype=wp.float64, requires_grad=gradient)
-            tape = wp.Tape() if gradient else None
-            with tape or nullcontext():
-                for i in range(len(values)):
-                    self._step(a, i, tape)
-                    if self.dynamic or self.mode == "prescribed":
-                        wp.launch(
-                            K._objective, 1, inputs=[self.q, self.dt], outputs=[cost]
-                        )
-            if gradient:
-                tape.backward(loss=cost)
-            state = self.state
-            integral = float(cost.numpy()[0])
-            deriv = a.grad.numpy().copy() if gradient else None
-            if not np.isfinite([state.y, state.velocity, integral]).all() or (
-                gradient and not np.isfinite(deriv).all()
-            ):
-                raise FloatingPointError(
-                    "Non-finite motion, cost or gradient. Reset and reduce dt."
-                )
-            return state, integral, deriv
+            start = self._capture()
+            try:
+                if checkpoint_interval is not None:
+                    integral, deriv = self._segmented(
+                        values, checkpoint_interval, feedback
+                    )
+                else:
+                    # Gradient buffers belong to this window only.
+                    if gradient:
+                        self.q = wp.clone(self.q, requires_grad=False)
+                        if self.u is not None:
+                            self.u = wp.clone(self.u, requires_grad=False)
+                    integral, deriv = self._advance_block(values, gradient, feedback)
+                state = self.state
+                if (
+                    not np.isfinite([state.y, state.velocity, integral]).all()
+                    or (gradient and not np.isfinite(deriv).all())
+                    or (
+                        self.u is not None
+                        and not bool(self.xp.isfinite(self.project.view(self.u)).all())
+                    )
+                ):
+                    raise FloatingPointError("Non-finite trajectory. Reduce dt.")
+                return state, integral, deriv
+            except Exception:
+                self._restore(start)
+                raise
 
     def diagnostics(self):
         """slip uses the enforced markers; state_slip uses the updated geometry.

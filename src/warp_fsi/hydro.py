@@ -47,13 +47,49 @@ class _Stepper:
         self.flow.t = self.flow.solver.step(force[0]).time
 
 
-def make_env(*, substeps=1, mode="coupled", **config):
+class _Environment(FlowEnv):
+    """Commit all substeps of a control interval together."""
+
+    def step(self, action):
+        model = self.flow.solver
+        frame = model._capture()
+        old_iter = self.iter
+        try:
+            return super().step(action)
+        except Exception:
+            model._restore(frame)
+            self.flow.t = model.index * model.dt
+            self.iter = old_iter
+            raise
+
+    def check_complete(self):
+        return self.iter >= self.max_steps
+
+    def save(self, path):
+        self.flow.solver.save(path)
+
+    def load(self, path):
+        model = self.flow.solver
+        frame = model._capture()
+        state = model.load(path)
+        if state.step % self.num_substeps or state.step > self.max_steps:
+            model._restore(frame)
+            raise ValueError("Checkpoint outside episode or off control boundary")
+        self.iter = state.step
+        self.flow.t = state.time
+        return self.flow.get_observations()
+
+
+def make_env(*, substeps=1, mode="coupled", horizon=1000000, **config):
     if mode not in ("coupled", "oscillator"):
         raise ValueError("HydroGym requires a dynamic body")
     if type(substeps) is not int or substeps < 1:
         raise ValueError("Expected a positive integer substep count")
-    return FlowEnv(
+    if type(horizon) is not int or horizon < 1:
+        raise ValueError("Expected positive control horizon")
+    return _Environment(
         dict(
+            max_steps=horizon * substeps,
             flow=_Motion,
             flow_config=dict(solver=Solver(mode=mode, **config)),
             solver=_Stepper,

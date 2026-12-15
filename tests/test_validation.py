@@ -183,3 +183,127 @@ def test_archived_statistics():
     assert abs(stats["fine"]["cd"] / stats["wide"]["cd"] - 1) < 0.02
     assert abs(stats["re100high"]["st_error_pct"]) < 5
     assert stats["forced"]["motion_error"] < 1.0e-10
+
+
+def test_momentum_flux(device):
+    from examples.loads import check
+
+    result = check(device, n=64, diameter=8, steps=180)
+    assert max(result["relative_errors"]) < 0.01
+    assert result["relative_errors"][1] < 0.005
+
+
+def test_validation_records():
+    import json
+    from pathlib import Path
+    from statistics import median
+
+    root = Path(__file__).resolve().parents[1] / "results/v04"
+    wake = [
+        json.loads(line) for line in (root / "wake32.jsonl").read_text().splitlines()
+    ]
+    assert [r["t"] for r in wake] == list(range(1, 56))
+    assert abs(wake[-1]["cd"] / 1.57 - 1) < 0.05
+    assert wake[-1]["slip"] < 0.01
+    assert max(r["div"] for r in wake) < 1e-10
+    base = json.loads((root / "baseline.json").read_text())
+    for name in ("profile", "long"):
+        data = json.loads((root / f"{name}.json").read_text())
+        for mode in ("forward", "full", "segmented"):
+            item = data[mode]
+            assert len(item["seconds"]) == 5 and min(item["seconds"]) > 0
+            assert median(item["seconds"]) == item["median_s"]
+            for key in ("state", "cost"):
+                np.testing.assert_allclose(
+                    item[key], data["forward"][key], atol=1e-11, rtol=1e-9
+                )
+        full, segmented = data["full"], data["segmented"]
+        error = np.abs(np.subtract(full["gradient"], segmented["gradient"]))
+        assert error.shape == (full["steps"],)
+        assert error.max() == data["gradient_max_error"] < 1e-10
+        assert segmented["warp_pool_peak_bytes"] < full["warp_pool_peak_bytes"]
+        if name == "profile":
+            np.testing.assert_allclose(
+                full["gradient"], base["full"]["gradient"], atol=1e-11, rtol=1e-9
+            )
+
+
+@pytest.mark.parametrize("n", [31, 32])
+def test_mixed_pressure_modes(device, n):
+    # Neumann inlet and Dirichlet outlet, periodic transverse direction.
+    s = Solver(mode="fluid", n=n, inlet=True, device=device)
+    i, j = np.indices((n, n))
+    with s._scope():
+        for xmode, ymode in ((0, 0), (2, 3), (n - 1, n // 2)):
+            kx = (xmode + 0.5) * np.pi / n
+            ky = 2 * np.pi * ymode / n
+            exact = np.cos(kx * (i + 0.5)) * np.cos(ky * j)
+            eigenvalue = -4 * (np.sin(kx / 2) ** 2 + np.sin(ky / 2) ** 2)
+            p = s.project.solve(s.xp.asarray(eigenvalue * exact))
+            if s.device.is_cuda:
+                p = s.xp.asnumpy(p)
+            np.testing.assert_allclose(p, exact, rtol=0, atol=2e-12)
+
+
+def test_damped_step_convergence(device):
+    # Exact underdamped response to constant forcing from rest.
+    mass, c, k, force, t = 2.0, 0.8, 3.0, 0.7, 3.0
+    decay = c / (2 * mass)
+    w = np.sqrt(k / mass - decay**2)
+    e = np.exp(-decay * t)
+    y = force / k * (1 - e * (np.cos(w * t) + decay / w * np.sin(w * t)))
+    v = force / mass * e * np.sin(w * t) / w
+    errors = []
+    for steps in (24, 48, 96):
+        s = Solver(
+            mode="oscillator",
+            device=device,
+            mass=mass,
+            damping=c,
+            stiffness=k,
+            dt=t / steps,
+        )
+        q, _, _ = s.rollout(np.full(steps, force))
+        errors.append(np.hypot(q.y - y, q.velocity - v))
+    ratios = np.divide(errors[:-1], errors[1:])
+    np.testing.assert_allclose(ratios, 4, rtol=0.02)
+    assert errors[-1] < 1e-4
+
+
+def test_feedback_windows():
+    import json
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1] / "results/v04"
+    cpu, gpu = json.loads((root / "windows.json").read_text())
+    assert cpu["device"] == "cpu" and gpu["device"].startswith("cuda:")
+    for case in (cpu, gpu):
+        assert case["steps"] == 1024
+        assert (
+            case["neighboring_costs"]["3.1"]
+            < case["cost"]
+            < case["neighboring_costs"]["2.9"]
+        )
+        assert case["cost"] == pytest.approx(case["replay_cost"], abs=1e-10)
+        assert case["adjoint"] == pytest.approx(case["finite_difference"], rel=1e-6)
+        assert set(case["truncated"]) == {"8", "32", "128", "512"}
+    assert cpu["truncated"] == pytest.approx(gpu["truncated"], rel=1e-8, abs=1e-11)
+    assert cpu["adjoint"] == pytest.approx(gpu["adjoint"], rel=1e-8)
+
+
+def test_domain_sweep():
+    import json
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1] / "results"
+    with np.load(root / "validation/traces.npz") as traces:
+        ref = traces["wide"][-1]
+    for width in (32, 40):
+        path = root / f"v04/domain{width}.jsonl"
+        series = [json.loads(line) for line in path.read_text().splitlines()]
+        assert [r["t"] for r in series] == list(range(1, 56))
+        end = series[-1]
+        assert end["t"] == ref["t"]
+        assert max(r["div"] for r in series) < 1e-10
+        assert abs(end["cd"] / 1.57 - 1) < 0.05
+        assert abs(end["recirculation"] / ref["recirculation"] - 1) < 0.01
