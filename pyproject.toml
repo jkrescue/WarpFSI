@@ -4,13 +4,14 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "warp-fsi"
-version = "0.2.0"
+version = "0.3.0"
 requires-python = ">=3.11"
 dependencies = ["warp-lang>=1.14,<2", "numpy>=2,<3"]
 
 [project.optional-dependencies]
 cu12 = ["cupy-cuda12x>=13.6,<15"]
 cu13 = ["cupy-cuda13x>=13.6,<15"]
+plot = ["matplotlib>=3.8"]
 test = ["pytest>=8", "ruff>=0.11"]
 hydrogym = ["hydrogym==1.0.2", "gymnasium>=1.2.3"]
 
@@ -18,7 +19,7 @@ hydrogym = ["hydrogym==1.0.2", "gymnasium>=1.2.3"]
 warp-fsi = "warp_fsi.benchmark:main"
 
 [tool.pytest.ini_options]
-pythonpath = ["src"]
+pythonpath = ["src", "."]
 testpaths = ["tests"]
 
 [tool.ruff.lint]

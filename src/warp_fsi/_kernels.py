@@ -9,20 +9,30 @@ Vector = wp.array(dtype=real)
 
 
 @wp.kernel
-def predict(u: Field, nu: real, dt: real, out: Field):
+def predict(u: Field, nu: real, dt: real, inlet: int, out: Field):
     k, i, j = wp.tid()
     n = u.shape[1]
     ip, im = (i + 1) % n, (i + n - 1) % n
     jp, jm = (j + 1) % n, (j + n - 1) % n
     q = u[k, i, j]
-    ux = u[0, i, j]
-    uy = u[1, i, j]
+    left, right = real(u[k, im, j]), real(u[k, ip, j])
+    ux, uy = real(u[0, i, j]), real(u[1, i, j])
+    if inlet == 1:
+        # Fixed inlet u, antisymmetric v ghost and zero-gradient predictor at exit.
+        if i == 0 and k == 0:
+            out[k, i, j] = real(1.0) / real(10.0)
+            return
+        if i == 0:
+            left = -q
+        if i == n - 1:
+            right = real(q)
+            ip = i
     if k == 0:
         uy = real(0.25) * (uy + u[1, im, j] + u[1, i, jp] + u[1, im, jp])
     else:
         ux = real(0.25) * (ux + u[0, ip, j] + u[0, i, jm] + u[0, ip, jm])
-    lap = u[k, ip, j] + u[k, im, j] + u[k, i, jp] + u[k, i, jm] - real(4.0) * q
-    adv = ux * (u[k, ip, j] - u[k, im, j]) + uy * (u[k, i, jp] - u[k, i, jm])
+    lap = right + left + u[k, i, jp] + u[k, i, jm] - real(4.0) * q
+    adv = ux * (right - left) + uy * (u[k, i, jp] - u[k, i, jm])
     out[k, i, j] = q + dt * (nu * lap - real(0.5) * adv)
 
 

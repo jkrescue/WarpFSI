@@ -1,4 +1,4 @@
-"""Stateful periodic flow with an optional transversely moving cylinder."""
+"""Stateful MAC flow with an optional transversely moving cylinder."""
 
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
@@ -7,7 +7,7 @@ import numpy as np
 import warp as wp
 
 from . import _kernels as K
-from ._projection import Projection, divergence
+from ._projection import OutletProjection, Projection, divergence
 from .device import resolve
 
 
@@ -20,7 +20,7 @@ class State:
 
 
 class Solver:
-    """Unit spacing/density, D=n/4. Mass excludes displaced fluid in coupled mode.
+    """Unit spacing/density, default diameter n/4. Mass excludes displaced fluid in coupled mode.
 
     step and rollout advance the same state. Actions are transverse force
     (coupled, oscillator) or velocity held over a step (prescribed).
@@ -32,6 +32,9 @@ class Solver:
         mode="fixed",
         device="auto",
         n=96,
+        diameter=None,
+        reynolds=40.0,
+        inlet=False,
         iters=6,
         dt=0.5,
         mass=None,
@@ -50,12 +53,24 @@ class Solver:
             raise ValueError("Require integer n in [16,768] and nonnegative iters")
         if mode in ("coupled", "prescribed") and not iters:
             raise ValueError("Moving boundaries require corrections")
+        self.diameter = n / 4 if diameter is None else float(diameter)
+        if (
+            not 4 <= self.diameter <= n / 2
+            or not np.isfinite(reynolds)
+            or reynolds <= 0
+        ):
+            raise ValueError(
+                "Require 4 <= diameter <= n/2 and positive Reynolds number"
+            )
+        if type(inlet) is not bool:
+            raise ValueError("inlet must be boolean")
+        self.inlet = inlet
         self.device = resolve(device)
         self.mode, self.n, self.iters = mode, n, iters if mode != "fluid" else 0
         self.dynamic = mode in ("oscillator", "coupled")
         self.dt, self.c, self.k = dt, damping, stiffness
         self.mass = (
-            (np.pi * (n / 8) ** 2 if mode == "coupled" else 1.0)
+            (np.pi * (self.diameter / 2) ** 2 if mode == "coupled" else 1.0)
             if mass is None
             else mass
         )
@@ -70,7 +85,8 @@ class Solver:
             or min(self.c, self.k) < 0
         ):
             raise ValueError("Invalid time step or structural parameters")
-        self.nu = n / 1600.0
+        self.reynolds = float(reynolds)
+        self.nu = 0.1 * self.diameter / self.reynolds
         if mode != "oscillator" and dt * self.nu > 0.25:
             raise ValueError("Explicit diffusion stability limit exceeded")
         self.xp = np
@@ -80,10 +96,10 @@ class Solver:
             self.xp = cupy
         with self._scope():
             if mode != "oscillator":
-                self.project = Projection(n, self.xp)
-                self.count = round(np.pi * n / 6)
+                self.project = (OutletProjection if inlet else Projection)(n, self.xp)
+                self.count = round(np.pi * self.diameter / 1.5)
                 theta = np.arange(self.count) * 2 * np.pi / self.count
-                points = n / 2 + n / 8 * np.stack(
+                points = n / 2 + self.diameter / 2 * np.stack(
                     [np.cos(theta), np.sin(theta)], axis=1
                 )
                 self.markers = wp.array(points, dtype=wp.float64)
@@ -99,14 +115,31 @@ class Solver:
                     with self.xp.cuda.ExternalStream(wp.get_stream().cuda_stream):
                         yield
 
-    def reset(self):
+    def reset(self, *, field=None):
+        """Restore the initial body and an optional divergence-free MAC velocity."""
+        if field is not None:
+            field = np.asarray(field, dtype=float)
+            if (
+                self.mode == "oscillator"
+                or field.shape != (2, self.n, self.n)
+                or not np.isfinite(field).all()
+            ):
+                raise ValueError("Expected a finite (2,n,n) MAC field")
+            if self.inlet and not np.allclose(field[0, 0], 0.1, rtol=0, atol=1e-12):
+                raise ValueError("Inlet speed must be 0.1")
         with self._scope():
             self.index = 0
+            if self.inlet and self.mode != "oscillator":
+                self.project.outlet = None
             self.q = wp.array(self.initial.reshape(1, 2), dtype=wp.vec2d)
             self.u = None
             if self.mode != "oscillator":
                 self.u = wp.zeros((2, self.n, self.n), dtype=wp.float64)
-                self.project.view(self.u)[0] = 0.1
+                if field is None:
+                    self.project.view(self.u)[0] = 0.1
+                else:
+                    self.u = wp.array(field, dtype=wp.float64)
+                    self.u = self.project(self.u, None)
             self.impulses = []
             self.geometry = self.q
 
@@ -115,7 +148,7 @@ class Solver:
         y, v = self.q.numpy()[0]
         return State(self.index, self.index * self.dt, float(y), float(v))
 
-    def _correction(self, u, q, gain, grad):
+    def _correction(self, u, q, gain, grad, *, at_state=False):
         delta = wp.zeros_like(u, requires_grad=grad)
         impulse = wp.zeros(2, dtype=wp.float64, requires_grad=grad)
         slip = wp.empty((self.count, 2), dtype=wp.float64)
@@ -125,9 +158,9 @@ class Solver:
             inputs=[
                 u,
                 self.markers,
-                self.geometry,
+                q if at_state else self.geometry,
                 q,
-                0.0 if self.mode == "prescribed" else self.dt,
+                0.0 if at_state or self.mode == "prescribed" else self.dt,
                 gain,
             ],
             outputs=[delta, impulse, slip],
@@ -155,11 +188,14 @@ class Solver:
         if self.u is not None:
             pred = wp.empty_like(self.u, requires_grad=grad)
             wp.launch(
-                K.predict, pred.shape, inputs=[self.u, self.nu, self.dt], outputs=[pred]
+                K.predict,
+                pred.shape,
+                inputs=[self.u, self.nu, self.dt, int(self.inlet)],
+                outputs=[pred],
             )
             u = self.project(pred, tape)
             denom = self.mass + h * self.c + h * h * self.k
-            gain = np.pi * self.n / (4 * self.count)
+            gain = np.pi * self.diameter / self.count
             if self.mode == "coupled":
                 gain /= 1 + gain * self.count / denom
             for _ in range(self.iters):
@@ -203,26 +239,47 @@ class Solver:
                         )
             if gradient:
                 tape.backward(loss=cost)
-            return (
-                self.state,
-                float(cost.numpy()[0]),
-                a.grad.numpy().copy() if gradient else None,
-            )
+            state = self.state
+            integral = float(cost.numpy()[0])
+            deriv = a.grad.numpy().copy() if gradient else None
+            if not np.isfinite([state.y, state.velocity, integral]).all() or (
+                gradient and not np.isfinite(deriv).all()
+            ):
+                raise FloatingPointError(
+                    "Non-finite motion, cost or gradient. Reset and reduce dt."
+                )
+            return state, integral, deriv
 
     def diagnostics(self):
+        """slip uses the enforced markers; state_slip uses the updated geometry.
+        Reactions are impulses per dt, without an interior-fluid correction.
+        """
         if self.u is None:
             return {}
         with self._scope():
             u = self.project.view(self.u)
+            residual = divergence(u)
+            if self.inlet and self.project.outlet is not None:
+                residual[-1] += self.project.outlet - u[0, 0]
             result = dict(
-                max_div=float(self.xp.abs(divergence(u)).max()),
+                max_div=float(self.xp.abs(residual).max()),
                 mean_u=float(u[0].mean()),
                 fluid_momentum_y=float(u[1].sum()),
             )
             if self.mode != "fluid":
                 slip = self._correction(self.u, self.q, 0.0, False)[2].numpy()
+                if self.mode == "coupled":
+                    physical = self._correction(
+                        self.u, self.q, 0.0, False, at_state=True
+                    )[2].numpy()
+                    result["state_slip"] = float(
+                        np.sqrt(np.mean(np.sum(physical**2, axis=1))) / 0.1
+                    )
                 result.update(
                     slip=float(np.sqrt(np.mean(np.sum(slip**2, axis=1))) / 0.1),
+                    reaction_x=float(
+                        sum(f.numpy()[0] for f in self.impulses) / self.dt
+                    ),
                     reaction_y=float(
                         sum(f.numpy()[1] for f in self.impulses) / self.dt
                     ),
