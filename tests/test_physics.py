@@ -91,3 +91,24 @@ def test_report_is_portable_and_never_overwrites(device, tmp_path, monkeypatch):
     with pytest.raises(FileExistsError):
         main()
     assert json.loads(target.read_text()) == report
+
+
+def test_json_stdout(device):
+    import subprocess
+    import sys
+
+    report = subprocess.check_output(
+        [
+            sys.executable,
+            "-c",
+            "from warp_fsi.benchmark import main; main()",
+            "--device",
+            device,
+            "--steps",
+            "1",
+            "--repeat",
+            "1",
+        ],
+        text=True,
+    )
+    assert json.loads(report)["device"] == device

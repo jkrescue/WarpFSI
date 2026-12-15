@@ -51,7 +51,10 @@ def main():
         parser.error("repeat must be positive")
     if args.steps < 1:
         parser.error("steps must be positive")
-    wp.config.quiet = True
+    if hasattr(wp.config, "log_level"):
+        wp.config.log_level = wp.LOG_WARNING
+    else:
+        wp.config.quiet = True
     dev = resolve(args.device)
 
     def measure(steps):
