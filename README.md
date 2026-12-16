@@ -1,16 +1,16 @@
 # WarpFSI
 
-Simulate flow, structural motion and immersed boundaries in NVIDIA Warp. Differentiate custom objectives with respect to loads, viscosity and structural parameters. Keep your own arrays, time integrator, kernels, streams and `wp.Tape`. The included cylinder solver uses the same device functions.
+Simulate flow, structural motion and immersed boundaries in NVIDIA Warp. Differentiate custom objectives with respect to loads, flow conditions, geometry and structural parameters. Keep your own arrays, time integrator, kernels, streams and `wp.Tape`. The included cylinder solver uses the same device functions.
 
 ## Install
 
-Download the wheel from [v0.12.0](https://github.com/jkrescue/WarpFSI/releases/tag/v0.12.0) with repository access. In a Python 3.11+ environment run
+Download the wheel from [v0.13.0](https://github.com/jkrescue/WarpFSI/releases/tag/v0.13.0) with repository access. In a Python 3.11+ environment run
 
 ```bash
-python -m pip install --timeout 120 ./warp_fsi-0.12.0-py3-none-any.whl
+python -m pip install --timeout 120 ./warp_fsi-0.13.0-py3-none-any.whl
 ```
 
-All Warp kernels run on CPU or CUDA. The bundled FFT projector uses NumPy on CPU and needs CuPy on CUDA. For that workflow install the wheel with `[cu12]` or `[cu13]` matching your runtime, for example `python -m pip install './warp_fsi-0.12.0-py3-none-any.whl[cu13]'` for CUDA 13. HydroGym is optional.
+All Warp kernels run on CPU or CUDA. The bundled FFT projector uses NumPy on CPU and needs CuPy on CUDA. For that workflow install the wheel with `[cu12]` or `[cu13]` matching your runtime, for example `python -m pip install './warp_fsi-0.13.0-py3-none-any.whl[cu13]'` for CUDA 13. HydroGym is optional.
 
 ## Forward simulation and parameter fitting
 
@@ -22,17 +22,41 @@ warp-fsi run spin.json --output runs/spin
 python -m examples.design --device cpu
 ```
 
-[Parameter fitting](examples/design.py) uses Warp kernels and `wp.Tape` to recover spring stiffness and viscosity from a synthetic terminal velocity field and cylinder displacement. NumPy runs the two-variable BFGS update. Use `--device cuda:0` for GPU execution. The default Warp pressure backend needs no CuPy.
+[Parameter fitting](examples/design.py) combines Warp derivatives with NumPy BFGS updates. The default case fits stiffness and viscosity from a synthetic terminal velocity field and cylinder displacement. Run the following from the checkout. Append `--device cuda:0` for CUDA. The default projection uses Warp alone.
 
-| Physics | Differentiable inputs | Native operators |
-|---|---|---|
-| Fluid | Uniform kinematic viscosity | `flow.predict_viscosity`, `flow.Projector` |
-| Structure | Mass, damping, stiffness, inertia, angular damping and torsion | `structure.advance_material`, `structure.react_material` |
-| Coupled disk | Fluid and structural parameters, force and torque history | `structure.coupling_gain`, `ibm.coupled_correction_cubic`, `coupled_step` |
+| Experiment | Command |
+|---|---|
+| Identify viscosity from periodic shear decay | `python -m examples.design --case fluid` |
+| Identify stiffness from free vibration | `python -m examples.design --case solid` |
+| Fit stiffness, viscosity and inlet speed | `python -m examples.design --case inlet --interval 7` |
+| Optimize a fixed-area translating ellipse | `python -m examples.shape` |
+
+The first two cases use analytical observations. Compare the estimate with both the continuous parameter and the discrete optimum. The joint fit uses noiseless simulated observations. [GB10 results and limitations](WarpFSI.md)
+
+| Physics | Native operators |
+|---|---|
+| Flow | `flow.predict_viscosity`, `flow.predict_inlet`, `flow.Projector` |
+| Structure | `structure.advance_material`, `structure.react_material` |
+| Coupling | `ibm.ellipse_markers`, `structure.translation_gains`, `ibm.coupled_correction_cubic`, `coupled_step` |
 
 Use FP64 arrays with `requires_grad=True` for design variables. Store [mass, damping, stiffness] in `material`, appending [inertia, angular damping, torsion] for rotation. Use positive effective mass, inertia and viscosity, nonnegative support coefficients and a stable time step. Compute the gain **inside** the tape so its sensitivity is included. The rotational gain uses a minimum of two effective masses and has a kink at equality.
 
 `coupled_step` returns fresh Warp arrays. Pass the active tape during differentiation, or omit it for forward simulation. Supply your own loss kernel and call `tape.backward(loss=loss)`. The [gradient checks](tests/test_design.py) include independent fluid and structural cases.
+
+### Long trajectories
+
+Use `checkpointed` between tape scopes. The step function receives a global index, a tuple of state arrays and a local tape. It must return fresh arrays and leave its inputs unchanged. List shared differentiable arrays in `parameters` for gradient clearing.
+
+```python
+from warp_fsi import checkpointed
+
+state = checkpointed(step, initial, steps, interval=16, tape=tape, parameters=params)
+with tape:
+    wp.launch(objective, 1, inputs=list(state), outputs=[loss])
+tape.backward(loss=loss)
+```
+
+[Shape example](examples/shape.py) carries a running cost in the state. Use positive semiaxes, fixed marker count and per-marker arc weights for translation. Rotation is limited to disks. With the FFT dependencies installed, run `python -m examples.shape --independent --device cuda:0` to compare two designs in separate 21,600-step runs.
 
 ## Use Warp directly
 

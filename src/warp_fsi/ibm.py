@@ -12,6 +12,7 @@ import warp as wp
 __all__ = [
     "Grid2D",
     "grid2d",
+    "ellipse_markers",
     "transverse_correction",
     "disk_correction",
     "disk_correction_cubic",
@@ -360,11 +361,11 @@ def _transfer_kernels(sample, spread):
         impulse: wp.array(dtype=_Real),
         slip: _Points,
     ):
-        """Use gain[0] on tape. State rows select y, xy or xy plus rotation."""
+        """Use a shared gain or per-marker gains. State rows select y, xy or xy plus rotation."""
         m, k = wp.tid()
         w = wall(u, markers, old, q, dt, m, k, q.shape[0])
         slip[m, k] = w[2]
-        change = -gain[0] * w[2]
+        change = -gain[wp.min(m, gain.shape[0] - 1)] * w[2]
         wp.atomic_add(impulse, k, -change)
         if q.shape[0] == 3:
             wp.atomic_add(impulse, 2, -change * w[3])
@@ -448,3 +449,21 @@ def slip_components(sampled: _Points, target: _Points, normals: _Points, out: _P
     nx, ny = normals[m, 0], normals[m, 1]
     out[m, 0] = nx * x + ny * y
     out[m, 1] = nx * y - ny * x
+
+
+@wp.kernel
+def ellipse_markers(
+    center: wp.vec2d,
+    axes: wp.array(dtype=_Real),
+    markers: _Points,
+    weights: wp.array(dtype=_Real),
+):
+    """Sample an axis-aligned ellipse at fixed angles. weights are arc lengths."""
+    i = wp.tid()
+    da = _Real(2.0) * _Real(wp.pi) / _Real(markers.shape[0])
+    angle = _Real(i) * da
+    c, s = wp.cos(angle), wp.sin(angle)
+    a, b = axes[0], axes[1]
+    markers[i, 0] = center[0] + a * c
+    markers[i, 1] = center[1] + b * s
+    weights[i] = da * wp.sqrt(a * a * s * s + b * b * c * c)

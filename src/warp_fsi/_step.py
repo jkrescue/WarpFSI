@@ -23,13 +23,15 @@ def coupled_step(
     iters=6,
     cubic=True,
     conservative=True,
+    inlet_speed=None,
 ):
-    """Advance a circular body and return fresh (velocity, body) Warp arrays.
+    """Advance a translating boundary or rotating disk and return fresh (velocity, body) Warp arrays.
 
     q has one (y), two (x,y) or three (x,y,angle) vec2d rows of position
     and rate. Use FP64 force rows in that order. material holds [m,c,k]
     and optionally [I,angular_damping,torsion]. Pass a positive viscosity
-    and a gain from structure.coupling_gain as one-element arrays. On a
+    and a gain from structure.coupling_gain as one-element arrays.
+    Translations also accept per-marker structure.translation_gains. On a
     recording tape, pass that tape explicitly. Values remain on device.
     """
     n = plan.n
@@ -52,16 +54,24 @@ def coupled_step(
         raise ValueError("Invalid force index or empty marker set")
     if q.dtype != wp.vec2d or q.shape != (dim,) or q.device != plan.device:
         raise ValueError("Expected one vec2d per coordinate on the plan device")
+    gain_shape = (1,) if dim == 3 or gain.size == 1 else (markers.shape[0],)
     for a, shape in (
         (u, (2, n, n)),
         (markers, (markers.shape[0], 2)),
         (forces, (forces.shape[0], dim)),
         (material, (6 if dim == 3 else 3,)),
         (nu, (1,)),
-        (gain, (1,)),
+        (gain, gain_shape),
     ):
         if a.device != plan.device or a.shape != shape or a.dtype != wp.float64:
             raise ValueError(f"Expected {shape} on {plan.device} with FP64 entries")
+    if inlet_speed is not None and (
+        not plan.inlet
+        or inlet_speed.shape != (1,)
+        or inlet_speed.dtype != wp.float64
+        or inlet_speed.device != plan.device
+    ):
+        raise ValueError("inlet_speed requires an inlet plan and a single FP64 value")
     grad = tape is not None
 
     def project(field):
@@ -80,9 +90,15 @@ def coupled_step(
             outputs=[body],
         )
         wp.launch(
-            flow.predict_viscosity,
+            flow.predict_viscosity if inlet_speed is None else flow.predict_inlet,
             u.shape,
-            inputs=[u, nu, dt, int(plan.inlet), int(conservative)],
+            inputs=[
+                u,
+                nu,
+                dt,
+                int(plan.inlet) if inlet_speed is None else inlet_speed,
+                int(conservative),
+            ],
             outputs=[pred],
         )
         fluid = project(pred)

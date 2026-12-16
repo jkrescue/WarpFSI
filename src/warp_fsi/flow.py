@@ -7,6 +7,7 @@ from ._projection import Projector
 __all__ = [
     "predict",
     "predict_viscosity",
+    "predict_inlet",
     "add",
     "divergence",
     "correct",
@@ -21,9 +22,17 @@ Scalar = wp.array2d(dtype=real)
 
 @wp.func
 def _predict(
-    u: Field, nu: real, dt: real, inlet: int, conservative: int, k: int, i: int, j: int
+    u: Field,
+    nu: real,
+    dt: real,
+    inlet: int,
+    conservative: int,
+    k: int,
+    i: int,
+    j: int,
+    speed: real,
 ):
-    """Explicit momentum update on a unit MAC grid. Inlet speed is 0.1."""
+    """Explicit momentum update on a unit MAC grid."""
     nx, n = u.shape[1], u.shape[2]
     ip, im = (i + 1) % nx, (i + nx - 1) % nx
     jp, jm = (j + 1) % n, (j + n - 1) % n
@@ -33,7 +42,7 @@ def _predict(
     if inlet == 1:
         # Fixed inlet u, antisymmetric v ghost and zero-gradient predictor at exit.
         if i == 0 and k == 0:
-            return real(1.0) / real(10.0)
+            return speed
         if i == 0:
             left = -q
         if i == nx - 1:
@@ -72,7 +81,9 @@ def _predict(
 @wp.kernel
 def predict(u: Field, nu: real, dt: real, inlet: int, conservative: int, out: Field):
     k, i, j = wp.tid()
-    out[k, i, j] = _predict(u, nu, dt, inlet, conservative, k, i, j)
+    out[k, i, j] = _predict(
+        u, nu, dt, inlet, conservative, k, i, j, real(1.0) / real(10.0)
+    )
 
 
 @wp.kernel
@@ -86,7 +97,23 @@ def predict_viscosity(
 ):
     """Same MAC step with a differentiable uniform viscosity in nu[0]."""
     k, i, j = wp.tid()
-    out[k, i, j] = _predict(u, nu[0], dt, inlet, conservative, k, i, j)
+    out[k, i, j] = _predict(
+        u, nu[0], dt, inlet, conservative, k, i, j, real(1.0) / real(10.0)
+    )
+
+
+@wp.kernel
+def predict_inlet(
+    u: Field,
+    nu: wp.array(dtype=real),
+    dt: real,
+    speed: wp.array(dtype=real),
+    conservative: int,
+    out: Field,
+):
+    """Prescribe a differentiable uniform inlet normal velocity for this step."""
+    k, i, j = wp.tid()
+    out[k, i, j] = _predict(u, nu[0], dt, 1, conservative, k, i, j, speed[0])
 
 
 @wp.kernel

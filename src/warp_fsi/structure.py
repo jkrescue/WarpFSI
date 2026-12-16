@@ -6,6 +6,7 @@ __all__ = [
     "advance_material",
     "react_material",
     "coupling_gain",
+    "translation_gains",
     "advance_rigid",
     "react_rigid",
     "feedback_rigid",
@@ -220,3 +221,45 @@ def coupling_gain(material: Vector, dt: real, radius: real, count: int, gain: Ve
         denom = wp.min(denom, rotary)
     length = real(2.0) * real(wp.pi) * radius
     gain[0] = (length / real(count)) / (real(1.0) + length / denom)
+
+
+@wp.kernel
+def _length(weights: Vector, total: Vector):
+    wp.atomic_add(total, 0, weights[wp.tid()])
+
+
+@wp.kernel
+def _local_gains(
+    material: Vector, dt: real, weights: Vector, total: Vector, gain: Vector
+):
+    i = wp.tid()
+    h = dt * real(0.5)
+    denom = material[0] + h * material[1] + h * h * material[2]
+    gain[i] = weights[i] * denom / (denom + total[0])
+
+
+def translation_gains(material, dt, weights):
+    """Arc-weighted IBM relaxation for a translating body. Call inside the tape."""
+    if (
+        material.shape != (3,)
+        or material.dtype != real
+        or weights.dtype != real
+        or weights.ndim != 1
+        or not weights.size
+        or material.device != weights.device
+    ):
+        raise ValueError(
+            "Expected [mass,damping,stiffness] and nonempty arc weights on one device"
+        )
+    grad = material.requires_grad or weights.requires_grad
+    with wp.ScopedDevice(material.device):
+        total = wp.zeros(1, dtype=real, requires_grad=grad)
+        gain = wp.empty_like(weights, requires_grad=grad)
+        wp.launch(_length, weights.size, inputs=[weights], outputs=[total])
+        wp.launch(
+            _local_gains,
+            weights.size,
+            inputs=[material, dt, weights, total],
+            outputs=[gain],
+        )
+        return gain

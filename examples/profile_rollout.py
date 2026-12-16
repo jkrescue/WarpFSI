@@ -12,9 +12,15 @@ import warp as wp
 from warp_fsi import Solver
 
 
-def measure(device, n, steps, repeats, variant, interval, advection="advective"):
+def measure(
+    device, n, steps, repeats, variant, interval, advection="advective", shape=False
+):
     if min(n, steps, repeats, interval) < 1:
         raise ValueError("Positive benchmark dimensions required")
+    if shape:
+        from examples.shape import evaluate
+
+        advection = "conservative"
     s = Solver(
         device=device,
         advection=advection,
@@ -22,7 +28,8 @@ def measure(device, n, steps, repeats, variant, interval, advection="advective")
         diameter=n / 8,
         inlet=True,
         mode="coupled",
-        initial=(0.21, 0.01),
+        axes="xy" if shape else "y",
+        initial=[[0.0, 0.0], [0.21, 0.01]] if shape else (0.21, 0.01),
     )
     a = 0.03 * np.sin(np.arange(steps) * 0.3)
     opts = dict(gradient=variant != "forward")
@@ -34,10 +41,30 @@ def measure(device, n, steps, repeats, variant, interval, advection="advective")
         s.reset()
         wp.synchronize_device(s.device)
         start = perf_counter()
-        q, j, g = s.rollout(a, **opts)
+        if shape:
+            j = evaluate(
+                s.project,
+                (s.u, s.q),
+                [s.mass, 0.2, 0.3],
+                s.nu,
+                0.1,
+                s.diameter / 2 * np.array([1.1, 1 / 1.1]),
+                s.dt,
+                round(np.pi * s.diameter / 0.75),
+                steps,
+                gradient=variant != "forward",
+                interval=interval if variant == "segmented" else None,
+            )
+            g = None
+            if variant != "forward":
+                j, g = j
+            state = []
+        else:
+            q, j, g = s.rollout(a, **opts)
+            state = [q.y, q.velocity]
         wp.synchronize_device(s.device)
         elapsed = perf_counter() - start
-        check = np.r_[q.y, q.velocity, j, g if g is not None else []]
+        check = np.r_[state, j, g if g is not None else []]
         if i == 0:
             reference = check
         else:
@@ -55,12 +82,13 @@ def measure(device, n, steps, repeats, variant, interval, advection="advective")
         backend_version=s.xp.__version__,
         n=n,
         steps=steps,
+        case="ellipse" if shape else "cylinder",
         variant=variant,
         interval=interval if variant == "segmented" else None,
         seconds=samples,
         median_s=median(samples),
         warp_pool_peak_bytes=high,
-        state=[q.y, q.velocity],
+        state=state,
         cost=j,
         gradient=None if g is None else g.tolist(),
     )
@@ -73,6 +101,11 @@ if __name__ == "__main__":
         "--advection", choices=["advective", "conservative"], default="advective"
     )
     p.add_argument("--device", default="auto")
+    p.add_argument(
+        "--shape",
+        action="store_true",
+        help="Benchmark seven sensitivities of a translating ellipse (conservative)",
+    )
     for k, v in dict(n=96, steps=128, repeats=5, interval=8).items():
         p.add_argument("--" + k, type=int, default=v)
     if hasattr(wp.config, "log_level"):

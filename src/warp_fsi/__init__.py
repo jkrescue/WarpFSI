@@ -3,6 +3,7 @@
 from typing import TYPE_CHECKING
 
 from . import flow, ibm, structure
+from ._replay import checkpointed
 from ._step import coupled_step
 
 if TYPE_CHECKING:
@@ -10,6 +11,7 @@ if TYPE_CHECKING:
     from .solver import PlanarState, RigidState, Solver, State
 
 __all__ = [
+    "checkpointed",
     "coupled_step",
     "flow",
     "structure",
