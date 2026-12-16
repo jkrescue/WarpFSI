@@ -1,70 +1,73 @@
 # WarpFSI
 
-WarpFSI solves two-dimensional incompressible flow around a cylinder using NVIDIA Warp and an immersed boundary method. The cylinder can be fixed, follow a prescribed motion, or move transversely on a spring and damper. The solver computes gradients of integrated squared displacement with respect to applied forces or feedback gains.
+Add immersed-boundary interpolation and force transfer to an existing NVIDIA Warp program. Keep your own arrays, time integrator, kernels, streams and `wp.Tape`. The included cylinder solver uses the same device functions.
 
 ## Install
 
-Use Python 3.11 or later. Collaborators with access to this private repository can download the wheel from [v0.6.0](https://github.com/jkrescue/WarpFSI/releases/tag/v0.6.0). Run these commands in the download directory on Linux.
+Download the wheel from [v0.7.0](https://github.com/jkrescue/WarpFSI/releases/tag/v0.7.0) with repository access. In a Python 3.11+ environment run
 
 ```bash
-python3 -m venv .venv
-source .venv/bin/activate
-python -m pip install --timeout 120 ./warp_fsi-0.6.0-py3-none-any.whl
-warp-fsi check
+python -m pip install --timeout 120 ./warp_fsi-0.7.0-py3-none-any.whl
 ```
 
-For GPU flow, install the extra matching your CUDA runtime and driver. Choose one installation command below. HydroGym is optional.
+Native IBM operators use Warp on CPU or CUDA. The reference solver's GPU pressure projection also needs CuPy. For that workflow install the wheel with `[cu12]` or `[cu13]` matching your runtime, for example `python -m pip install './warp_fsi-0.7.0-py3-none-any.whl[cu13,hydrogym]'` for CUDA 13 and HydroGym.
 
-| Environment | Install from the same wheel |
-| --- | --- |
-| CUDA 12 | `python -m pip install './warp_fsi-0.6.0-py3-none-any.whl[cu12]'` |
-| CUDA 13 | `python -m pip install './warp_fsi-0.6.0-py3-none-any.whl[cu13]'` |
-| CUDA 13 with HydroGym | `python -m pip install './warp_fsi-0.6.0-py3-none-any.whl[cu13,hydrogym]'` |
+## Use Warp directly
 
-Use `warp-fsi check --device cuda:0` to verify the first visible GPU. The check compares the feedback cost with a reference and its gradient with a finite difference. The first run compiles Warp kernels.
+This example computes one immersed-boundary correction for two stationary markers. It differentiates the sum of the grid impulses with respect to a shared gain. Set `device` to `"cuda:0"` for GPU execution.
 
-## Run a case
+```python
+import warp as wp
+from warp_fsi import ibm
+
+wp.init()
+device = "cpu"
+with wp.ScopedDevice(device):
+    grid = ibm.grid2d(origin=(0.0, 0.0), spacing=(1.0, 1.0))
+    u = wp.ones((2, 32, 16), dtype=wp.float64)
+    x = wp.array([[3.2, 4.1], [4.7, 5.3]], dtype=wp.float64)
+    target = wp.zeros_like(x)
+    gain = wp.array([0.5], dtype=wp.float64, requires_grad=True)
+    sampled = wp.empty_like(x)
+    impulse = wp.empty_like(x, requires_grad=True)
+    delta = wp.zeros_like(u, requires_grad=True)
+    valid = wp.empty(x.shape, dtype=wp.int32)
+
+    ibm.validate_mac2d(u, x, sampled)
+    ibm.validate_mac2d(delta, x, impulse, valid=valid)
+    with wp.Tape() as tape:
+        wp.launch(ibm.gather_mac2d, x.shape,
+                  inputs=[u, x, grid], outputs=[sampled])
+        wp.launch(ibm.direct_forcing, x.shape,
+                  inputs=[sampled, target, gain], outputs=[impulse])
+        wp.launch(ibm.scatter_add_mac2d, x.shape,
+                  inputs=[x, impulse, grid], outputs=[delta, valid])
+
+    assert valid.numpy().all()
+    tape.backward(grads={delta: wp.ones_like(delta)})
+    print(delta.numpy().sum(), gain.grad.numpy()[0])  # -2.0, -4.0
+```
+
+Replace `direct_forcing` with your own boundary law. For a fused `@wp.kernel`, call `ibm.mac_index`, `ibm.sample_linear_periodic_y` and `ibm.spread_add_linear_periodic_y` directly. [Runnable kernel and tape tests](tests/test_assembly.py) include a custom vector layout, gradients and CUDA graph replay.
+
+## Data contract
+
+- The 2D MAC operators use FP64 fields `(2, nx, ny)` and markers `(count, 2)`. Positions are physical coordinates. For component 0 the face offset is (0, ½), for component 1 it is (½, 0). Device sampling functions take component index coordinates.
+- Only y wraps. Both x neighbors must be in bounds. Gather returns NaN for an invalid component. Scatter skips that component and writes 0 to its validity flag. Check flags before consuming the result.
+- Gather overwrites. Scatter adds to caller-owned storage. Clear it before a fresh accumulation and keep inputs and outputs separate. Metadata checks do not read coordinates.
+- `direct_forcing` computes `gain * (target - sampled)` using one coefficient or one per marker. Include the appropriate quadrature and unit conversions. Scatter applies the transpose of interpolation. The application owns fluid updates, pressure projection and any further corrections.
+
+## Reference simulations
 
 ```bash
+warp-fsi check
 warp-fsi init feedback case.json
 warp-fsi run case.json --output runs/first
 warp-fsi run case.json --restart runs/first/state.npz --output runs/second
 ```
 
-The CLI uses CPU by default. Add `--device cuda:0` to either run. Each run requires a new output directory. A restart continues the physical state for another window. The cost and gradient cover only that window.
+Choose `cylinder`, `free` or `feedback` to generate an editable case. Each run saves its inputs, history, diagnostics, restart state and optional gradients. Use a fresh output directory. Restarted gradients cover the new window only.
 
-| Preset | What to inspect |
-| --- | --- |
-| `feedback` | 64 steps at gain 3. The first run gives cost 1.912045 and shared derivative −0.005998. |
-| `cylinder` | Fixed cylinder at Re 40. Check the final drag coefficient and wake length in `summary.json`. |
-| `free` | Spring-mounted cylinder at Re 100. Plot `y` against `time` in `history.csv`. |
+From a checkout, run `python -m pip install -e '.[test,hydrogym]'` and `python -m pytest -q --device cpu`. Add `--long-cases` to compare full cylinder trajectories. Validation covers CPU and NVIDIA GB10. Other GPU models, the vibration lock-in range and lift phase still need independent verification.
 
-Edit the generated JSON to change `solver` settings, `steps`, or `sample_every`. Use one constant `actions` value or a list with one value per step. With `feedback` enabled the action is the gain in `-tanh(gain * velocity)`. Otherwise a coupled cylinder takes transverse force and a prescribed cylinder takes transverse velocity.
-
-Each run saves the input `case.json`, sampled `history.csv`, diagnostics in `summary.json`, and a restartable `state.npz` containing the final velocity field `u`. Gradient runs also save `gradient.npy` in input order. All quantities use lattice units with unit grid spacing and density. Reactions are raw immersed-boundary impulses per unit time.
-
-## Use Python
-
-```python
-import numpy as np
-from warp_fsi import Case, Solver
-
-case = Case.preset("feedback")
-solver = Solver(**case.solver, device="cpu")
-state, cost, grad = solver.rollout(
-    np.full(case.steps, case.actions), feedback=True,
-    gradient=True, checkpoint_interval=8,
-)
-print(f"cost={cost:.6f}, dcost/dgain={grad.sum():.6f}")
-```
-
-Use `Case.load("case.json").run("runs/python")` for the same files as the CLI.
-Use `solver.step(force)` for online control and `solver.reset()` before comparing policies from the same initial state. For HydroGym, pass the coupled configuration to `warp_fsi.hydro.make_env(**case.solver, device="cpu")`.
-
-## Validation
-
-Run `warp-fsi benchmark --device cpu` for the periodic cylinder timing test. From a source checkout, install `python -m pip install -e '.[test,hydrogym]'` and run `python -m pytest -q --device cpu`. Add `--long-cases` to compare full fixed and free trajectories with archived results.
-
-Validation covers CPU and NVIDIA GB10. Coarse-grid wake length depends on marker placement. The vibration lock-in range, lift phase, and other GPU models still require independent verification.
-
-[Methods and validation (Chinese)](WarpFSI.md) · [Research examples](examples/) · [Benchmark data](results/)
+[Methods and API (Chinese)](WarpFSI.md) · [Examples](examples/) · [Benchmark data](results/)

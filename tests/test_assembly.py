@@ -1,43 +1,16 @@
-"""Executable design probe. No new public API or dependency on Solver/Case."""
+"""User-defined kernels and operator composition without Solver or Case."""
 
 import numpy as np
 import pytest
 import warp as wp
 
 from warp_fsi import _kernels as reference
+from warp_fsi import ibm
 
 Real = wp.float64
 Grid = wp.array3d(dtype=Real)
 Points = wp.array2d(dtype=Real)
 Scalar = wp.array(dtype=Real)
-
-
-@wp.func
-def _weight(x: Real, i: int):
-    # Two-point linear basis. Caller supplies floor(x) or floor(x)+1.
-    return Real(1.0) - wp.abs(x - Real(i))
-
-
-@wp.func
-def _sample(u: Grid, k: int, x: Real, y: Real):
-    i, j = int(wp.floor(x)), int(wp.floor(y))
-    n = u.shape[2]
-    value = Real(0.0)
-    for a in range(2):
-        for b in range(2):
-            w = _weight(x, i + a) * _weight(y, j + b)
-            value += w * u[k, i + a, ((j + b) % n + n) % n]
-    return value
-
-
-@wp.func
-def _spread_add(out: Grid, k: int, x: Real, y: Real, impulse: Real):
-    i, j = int(wp.floor(x)), int(wp.floor(y))
-    n = out.shape[2]
-    for a in range(2):
-        for b in range(2):
-            w = _weight(x, i + a) * _weight(y, j + b)
-            wp.atomic_add(out, k, i + a, ((j + b) % n + n) % n, w * impulse)
 
 
 @wp.kernel
@@ -54,11 +27,11 @@ def _custom_boundary(
     m, k = wp.tid()
     x = points[m, 0] - Real(k) * Real(0.5)
     y = points[m, 1] - Real(1 - k) * Real(0.5)
-    v = _sample(u, k, x, y)
+    v = ibm.sample_linear_periodic_y(u, k, x, y)
     f = gain[0] * (target[m, k] - v)
     sampled[m, k] = v
     impulse[m, k] = f
-    _spread_add(delta, k, x, y, f)
+    ibm.spread_add_linear_periodic_y(delta, k, x, y, f)
 
 
 @wp.kernel
@@ -93,44 +66,32 @@ def _launch(args, out):
     )
 
 
-@wp.kernel
-def _gather(u: Grid, points: Points, sampled: Points):
-    m, k = wp.tid()
-    sampled[m, k] = _sample(
-        u, k, points[m, 0] - Real(k) * Real(0.5), points[m, 1] - Real(1 - k) * Real(0.5)
-    )
-
-
-@wp.kernel
-def _law(sampled: Points, target: Points, gain: Scalar, impulse: Points):
-    m, k = wp.tid()
-    impulse[m, k] = gain[0] * (target[m, k] - sampled[m, k])
-
-
-@wp.kernel
-def _scatter(points: Points, impulse: Points, delta: Grid):
-    m, k = wp.tid()
-    _spread_add(
-        delta,
-        k,
-        points[m, 0] - Real(k) * Real(0.5),
-        points[m, 1] - Real(1 - k) * Real(0.5),
-        impulse[m, k],
-    )
-
-
 def _split(args, out):
     u, p, target, gain = args
     sampled, impulse, delta = out
-    wp.launch(_gather, p.shape, inputs=[u, p], outputs=[sampled], device=u.device)
+    grid = ibm.grid2d()
+    valid = wp.empty(p.shape, dtype=wp.int32, device=u.device)
     wp.launch(
-        _law,
+        ibm.gather_mac2d,
+        p.shape,
+        inputs=[u, p, grid],
+        outputs=[sampled],
+        device=u.device,
+    )
+    wp.launch(
+        ibm.direct_forcing,
         p.shape,
         inputs=[sampled, target, gain],
         outputs=[impulse],
         device=u.device,
     )
-    wp.launch(_scatter, p.shape, inputs=[p, impulse], outputs=[delta], device=u.device)
+    wp.launch(
+        ibm.scatter_add_mac2d,
+        p.shape,
+        inputs=[p, impulse, grid],
+        outputs=[delta, valid],
+        device=u.device,
+    )
 
 
 def test_assembly_matches_reference(device):
@@ -180,7 +141,10 @@ def test_user_tape(device, assemble):
             outputs=[loss],
             device=device,
         )
+    before = [a.numpy().copy() for a in (*args, *out, loss)]
     tape.backward(loss=loss)
+    for a, expected in zip((*args, *out, loss), before):
+        np.testing.assert_array_equal(a.numpy(), expected)
     for i, a in enumerate(args):
         direction = rng.normal(size=a.shape)
         ad = np.vdot(a.grad.numpy(), direction)
@@ -193,7 +157,6 @@ def test_user_tape(device, assemble):
             return np.vdot(outputs[-1].numpy(), probe.numpy())
 
         fd = (evaluate(1e-6) - evaluate(-1e-6)) / 2e-6
-        print(assemble.__name__, i, ad, fd, abs(ad - fd))
         assert abs(fd) > 1e-6
         assert ad == pytest.approx(fd, rel=1e-7, abs=1e-9)
 
@@ -234,7 +197,7 @@ def _collocated(
     velocity = wp.vec2d()
     for a in range(2):
         for b in range(2):
-            w = _weight(x, i + a) * _weight(y, j + b)
+            w = ibm.linear_weight(x, i + a) * ibm.linear_weight(y, j + b)
             velocity += w * u[i + a, j + b]
             wp.atomic_add(density, i + a, j + b, traction[m] * (w * ds[m] / area))
     samples[m] = velocity
@@ -271,3 +234,180 @@ def test_collocated_power(device):
             atol=1e-13,
             rtol=0,
         )
+
+
+def test_nonunit_grid(device):
+    # Build dense weights independently of the Warp stencil implementation.
+    rng = np.random.default_rng(901)
+    origin = np.array([-2.0, 3.0])
+    spacing = np.array([0.31, 0.24])
+    grid = ibm.grid2d(origin=origin, spacing=spacing)
+    positions = np.array([[1.21, -0.33], [3.5, 6.99], [2.33, 7.18], [4.21, 14.27]])
+    field = rng.normal(size=(2, 8, 7))
+    point_force = rng.normal(size=positions.shape)
+    initial = rng.normal(size=field.shape)
+    i, j = np.indices(field.shape[1:])
+    expected = np.zeros_like(positions)
+    correction = np.zeros_like(initial)
+    for m, (x, y) in enumerate(positions):
+        for k in range(2):
+            dx = np.abs(i + k * 0.5 - x)
+            dy = np.abs((j + (1 - k) * 0.5 - y + 3.5) % 7 - 3.5)
+            w = np.maximum(1 - dx, 0) * np.maximum(1 - dy, 0)
+            expected[m, k] = np.sum(w * field[k])
+            correction[k] += point_force[m, k] * w
+    with wp.ScopedDevice(device):
+        u, p, f, d = [
+            wp.array(a.copy(), dtype=Real)
+            for a in (field, positions * spacing + origin, point_force, initial)
+        ]
+        sampled = wp.empty_like(p)
+        valid = wp.empty(p.shape, dtype=wp.int32)
+        ibm.validate_mac2d(u, p, sampled)
+        ibm.validate_mac2d(d, p, f, valid=valid)
+        wp.launch(ibm.gather_mac2d, p.shape, inputs=[u, p, grid], outputs=[sampled])
+        for _ in range(2):
+            wp.launch(
+                ibm.scatter_add_mac2d, p.shape, inputs=[p, f, grid], outputs=[d, valid]
+            )
+        np.testing.assert_equal(valid.numpy(), 1)
+        np.testing.assert_allclose(sampled.numpy(), expected, rtol=0, atol=1e-13)
+        np.testing.assert_allclose(
+            d.numpy(), initial + 2 * correction, rtol=0, atol=1e-13
+        )
+        np.testing.assert_allclose(
+            correction.sum(axis=(1, 2)), point_force.sum(axis=0), atol=1e-13
+        )
+        np.testing.assert_equal(u.numpy(), field)
+
+
+def test_invalid_stencil(device):
+    with wp.ScopedDevice(device):
+        coords = [
+            [0.25, 2.0],
+            [7.1, 2.0],
+            [np.nan, 0.0],
+            [3.0, np.inf],
+            [-1.0, 3.0],
+            [2.0, -1.2],
+        ]
+        p = wp.array(coords, dtype=Real)
+        u = wp.ones((2, 8, 6), dtype=Real)
+        vals = wp.ones_like(p)
+        samples = wp.empty_like(p)
+        delta = wp.zeros_like(u)
+        valid = wp.empty(p.shape, dtype=wp.int32)
+        grid = ibm.grid2d()
+        wp.launch(ibm.gather_mac2d, p.shape, inputs=[u, p, grid], outputs=[samples])
+        wp.launch(
+            ibm.scatter_add_mac2d,
+            p.shape,
+            inputs=[p, vals, grid],
+            outputs=[delta, valid],
+        )
+        mask = np.array([[1, 0], [0, 1], [0, 0], [0, 0], [0, 0], [1, 1]])
+        np.testing.assert_equal(valid.numpy(), mask)
+        np.testing.assert_equal(np.isfinite(samples.numpy()), mask.astype(bool))
+        np.testing.assert_allclose(
+            delta.numpy().sum(axis=(1, 2)), mask.sum(axis=0), atol=1e-13
+        )
+
+
+def test_metadata(device):
+    u, p, v, _ = _inputs(device)
+    with pytest.raises(ValueError, match="non-overlapping"):
+        ibm.validate_mac2d(u, p, p)
+    with pytest.raises(TypeError, match="float64"):
+        ibm.validate_mac2d(u, p, wp.empty(p.shape, dtype=wp.float32, device=device))
+    with pytest.raises(ValueError, match="shape"):
+        ibm.validate_mac2d(u, p, v[:2])
+    with pytest.raises(TypeError, match="int32"):
+        ibm.validate_mac2d(u, p, v, valid=v)
+    with pytest.raises(ValueError):
+        ibm.grid2d(spacing=(1, 0))
+    with pytest.raises(ValueError):
+        ibm.grid2d(origin=(np.nan, 0))
+    if u.device.is_cuda:
+        with pytest.raises(ValueError, match="device"):
+            ibm.validate_mac2d(u, p, wp.empty(v.shape, dtype=Real, device="cpu"))
+
+
+def test_split_graph_and_stream(device):
+    if not wp.get_device(device).is_cuda:
+        pytest.skip("CUDA graph")
+    prev = wp.get_stream(device)
+    stream = wp.Stream(device)
+    with wp.ScopedStream(stream):
+        u, p, v, _ = _inputs(device)
+        samples = wp.empty_like(v)
+        valid = wp.empty(v.shape, dtype=wp.int32, device=device)
+        d = wp.zeros_like(u)
+        grid = ibm.grid2d()
+
+        def run():
+            d.zero_()
+            wp.launch(
+                ibm.gather_mac2d,
+                p.shape,
+                inputs=[u, p, grid],
+                outputs=[samples],
+                device=device,
+            )
+            wp.launch(
+                ibm.scatter_add_mac2d,
+                p.shape,
+                inputs=[p, samples, grid],
+                outputs=[d, valid],
+                device=device,
+            )
+
+        run()
+        baseline = d.numpy().copy()
+        with wp.ScopedCapture(stream=stream) as cap:
+            run()
+        for value in (0.0, 2.0, -1.0):
+            u.fill_(value)
+            wp.capture_launch(cap.graph, stream=stream)
+            np.testing.assert_allclose(samples.numpy(), value, atol=1e-14)
+            np.testing.assert_allclose(
+                d.numpy().sum(axis=(1, 2)), p.shape[0] * value, atol=1e-13
+            )
+            assert valid.numpy().all()
+        assert np.linalg.norm(baseline) > 0
+    assert wp.get_stream(device) == prev
+
+
+def test_marker_gains(device):
+    _, _, v, _ = _inputs(device)
+    with wp.ScopedDevice(device):
+        weights = np.array([0.0, 0.5, 1.0, 1.2])
+        gain = wp.array(weights, dtype=Real)
+        target = wp.zeros_like(v)
+        impulse = wp.empty_like(v)
+        wp.launch(
+            ibm.direct_forcing, v.shape, inputs=[v, target, gain], outputs=[impulse]
+        )
+        np.testing.assert_allclose(
+            impulse.numpy(), -weights[:, None] * v.numpy(), atol=1e-14
+        )
+
+
+def test_seeded_scatter_preserves_forward_buffers(device):
+    u, p, _, _ = _inputs(device)
+    with wp.ScopedDevice(device):
+        values = wp.ones(p.shape, dtype=Real, requires_grad=True)
+        dest = wp.ones(u.shape, dtype=Real, requires_grad=True)
+        valid = wp.empty(p.shape, dtype=wp.int32)
+        with wp.Tape() as tape:
+            wp.launch(
+                ibm.scatter_add_mac2d,
+                p.shape,
+                inputs=[p, values, ibm.grid2d()],
+                outputs=[dest, valid],
+            )
+        before = dest.numpy().copy()
+        for _ in range(2):
+            tape.zero()
+            tape.backward(grads={dest: wp.ones_like(dest)})
+            np.testing.assert_array_equal(dest.numpy(), before)
+            np.testing.assert_allclose(values.grad.numpy(), 1.0, rtol=0, atol=1e-13)

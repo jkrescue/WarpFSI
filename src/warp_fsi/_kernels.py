@@ -2,6 +2,8 @@
 
 import warp as wp
 
+from . import ibm
+
 real = wp.float64
 Field = wp.array3d(dtype=real)
 Body = wp.array(dtype=wp.vec2d)
@@ -71,27 +73,14 @@ def boundary(
     slip: wp.array2d(dtype=real),
 ):
     m, k = wp.tid()
-    n = u.shape[1]
     # Freeze the predicted geometry across all constraint iterations.
     x = markers[m, 0] - real(k) * real(0.5)
     y = markers[m, 1] + old[0][0] + dt * old[0][1] - real(1 - k) * real(0.5)
-    i, j = int(wp.floor(x)), int(wp.floor(y))
-    error = -real(k) * q[0][1]
-    for a in range(2):
-        for b in range(2):
-            w = (real(1.0) - wp.abs(x - real(i + a))) * (
-                real(1.0) - wp.abs(y - real(j + b))
-            )
-            error += w * u[k, i + a, ((j + b) % n + n) % n]
+    error = ibm.sample_linear_periodic_y(u, k, x, y) - real(k) * q[0][1]
     slip[m, k] = error
     change = -gain * error
     wp.atomic_add(impulse, k, -change)
-    for a in range(2):
-        for b in range(2):
-            w = (real(1.0) - wp.abs(x - real(i + a))) * (
-                real(1.0) - wp.abs(y - real(j + b))
-            )
-            wp.atomic_add(delta, k, i + a, ((j + b) % n + n) % n, w * change)
+    ibm.spread_add_linear_periodic_y(delta, k, x, y, change)
 
 
 @wp.kernel
