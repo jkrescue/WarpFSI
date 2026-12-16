@@ -11,11 +11,12 @@ from warp_fsi import Solver, flow
 
 
 @pytest.mark.parametrize("inlet", [False, True])
-def test_external_trajectory(device, inlet):
+@pytest.mark.parametrize("backend", ["fft", "warp"])
+def test_external_trajectory(device, inlet, backend):
     actions = np.array([0.1, -0.2, 0.05])
     stream = wp.Stream(device) if wp.get_device(device).is_cuda else None
     with wp.ScopedStream(stream) if stream else nullcontext():
-        q, u, cost, g = trajectory(actions, device=device, inlet=inlet)
+        q, u, cost, g = trajectory(actions, device=device, inlet=inlet, backend=backend)
     ref = Solver(
         device=device, mode="coupled", n=32, iters=1, inlet=inlet, initial=(0.13, 0.01)
     )
@@ -25,18 +26,19 @@ def test_external_trajectory(device, inlet):
     assert cost == pytest.approx(value, abs=1e-13)
     np.testing.assert_allclose(g, grad, atol=1e-13, rtol=0)
     for j, d in enumerate(np.eye(len(actions)) * 1e-5):
-        plus = trajectory(actions + d, device=device, inlet=inlet)[2]
-        minus = trajectory(actions - d, device=device, inlet=inlet)[2]
+        plus = trajectory(actions + d, device=device, inlet=inlet, backend=backend)[2]
+        minus = trajectory(actions - d, device=device, inlet=inlet, backend=backend)[2]
         assert abs(g[j]) > 1e-6
         assert g[j] == pytest.approx((plus - minus) / 2e-5, rel=1e-7)
 
 
 @pytest.mark.parametrize("inlet", [False, True])
-def test_pressure_stages(device, inlet):
+@pytest.mark.parametrize("backend", ["fft", "warp"])
+def test_pressure_stages(device, inlet, backend):
     n = 17
     a = np.random.default_rng(15).normal(size=(2, n, n))
     with wp.ScopedDevice(device):
-        op = flow.Projector(n, inlet=inlet)
+        op = flow.Projector(n, inlet=inlet, backend=backend)
         u = wp.array(a, dtype=wp.float64)
         rhs = wp.empty((n, n), dtype=wp.float64)
         phi = wp.empty_like(rhs)
@@ -72,12 +74,13 @@ def test_pressure_buffers(device):
 
 
 @pytest.mark.parametrize("inlet", [False, True])
-def test_pressure_loss(device, inlet):
+@pytest.mark.parametrize("backend", ["fft", "warp"])
+def test_pressure_loss(device, inlet, backend):
     """Pressure may itself enter an external objective."""
     n = 12
     r, b = np.random.default_rng(57).normal(size=(2, n, n))
     with wp.ScopedDevice(device):
-        op = flow.Projector(n, inlet=inlet)
+        op = flow.Projector(n, inlet=inlet, backend=backend)
         rhs = wp.array(r, dtype=wp.float64, requires_grad=True)
         phi = wp.empty_like(rhs)
         seed = wp.array(b, dtype=wp.float64)
@@ -89,3 +92,24 @@ def test_pressure_loss(device, inlet):
             assert np.vdot(r, rhs.grad.numpy()) == pytest.approx(
                 np.vdot(phi.numpy(), b), abs=1e-11
             )
+
+
+def test_project_graph(device):
+    if not wp.get_device(device).is_cuda:
+        pytest.skip("CUDA graph")
+    with wp.ScopedDevice(device), wp.ScopedStream(wp.Stream(device)):
+        n = 19
+        op = flow.Projector(n, inlet=True, backend="warp")
+        a = np.random.default_rng(71).normal(size=(2, n, n))
+        u = wp.array(a, dtype=wp.float64)
+        out = wp.empty_like(u)
+        rhs = wp.empty((n, n), dtype=wp.float64)
+        phi = wp.empty_like(rhs)
+        op(u, out, rhs=rhs, phi=phi)
+        baseline = out.numpy().copy()
+        with wp.ScopedCapture() as cap:
+            op(u, out, rhs=rhs, phi=phi)
+        for factor in [2.0, 0.0, -1.0]:
+            u.assign(factor * a)
+            wp.capture_launch(cap.graph)
+            np.testing.assert_allclose(out.numpy(), factor * baseline, atol=1e-13)

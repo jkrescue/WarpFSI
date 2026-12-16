@@ -15,6 +15,8 @@ def signature(s):
     if s.mode != "oscillator" and s.advection != "advective":
         options["advection"] = s.advection
     if s.mode in ("fixed", "coupled", "prescribed"):
+        if s.interpolation != "linear":
+            options["interpolation"] = s.interpolation
         if s.count != round(np.pi * s.diameter / 1.5):
             options["markers"] = s.count
         if s.marker_phase:

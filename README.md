@@ -4,13 +4,13 @@ Add immersed boundaries, MAC flow and transverse structural dynamics to an exist
 
 ## Install
 
-Download the wheel from [v0.8.0](https://github.com/jkrescue/WarpFSI/releases/tag/v0.8.0) with repository access. In a Python 3.11+ environment run
+Download the wheel from [v0.9.0](https://github.com/jkrescue/WarpFSI/releases/tag/v0.9.0) with repository access. In a Python 3.11+ environment run
 
 ```bash
-python -m pip install --timeout 120 ./warp_fsi-0.8.0-py3-none-any.whl
+python -m pip install --timeout 120 ./warp_fsi-0.9.0-py3-none-any.whl
 ```
 
-All Warp kernels run on CPU or CUDA. The bundled FFT projector uses NumPy on CPU and needs CuPy on CUDA. For that workflow install the wheel with `[cu12]` or `[cu13]` matching your runtime, for example `python -m pip install './warp_fsi-0.8.0-py3-none-any.whl[cu13,hydrogym]'` for CUDA 13 and HydroGym.
+All Warp kernels run on CPU or CUDA. The bundled FFT projector uses NumPy on CPU and needs CuPy on CUDA. For that workflow install the wheel with `[cu12]` or `[cu13]` matching your runtime, for example `python -m pip install './warp_fsi-0.9.0-py3-none-any.whl[cu13,hydrogym]'` for CUDA 13 and HydroGym.
 
 ## Use Warp directly
 
@@ -61,19 +61,25 @@ Replace `direct_forcing` with your own boundary law. For a fused `@wp.kernel`, c
 ```python
 from warp_fsi import flow
 
-plan = flow.Projector(n, device=u.device, inlet=True)
+plan = flow.Projector(n, device=u.device, inlet=True, backend="warp")
 with wp.Tape() as tape:
     plan(u, out, rhs=rhs, phi=phi, tape=tape)
 ```
 
-Use distinct contiguous FP64 buffers on one device. Velocities have shape `(2,n,n)`, divergence and pressure impulse `(n,n)`. Enable gradients on all four buffers and use fresh outputs per call during recording. For forward use only, disable gradients and omit `tape`. Keep plan creation, launches and backward on one stream. The FFT uses temporary storage.
+Use distinct contiguous FP64 buffers on one device. Velocities have shape `(2,n,n)`, divergence and pressure impulse `(n,n)`. Enable gradients on all four buffers and use fresh outputs per call during recording. For forward use only, disable gradients and omit `tape`. Keep plan creation, launches and backward on one stream. The `warp` backend runs a direct spectral solve on CPU or CUDA without CuPy. Its work scales as O(n³). The default `fft` backend scales as O(n² log n) and uses temporary storage. The reference solver uses FFT.
 
 ## IBM data contract
 
 - The 2D MAC operators use FP64 fields `(2, nx, ny)` and markers `(count, 2)`. Positions are physical coordinates. For component 0 the face offset is (0, ½), for component 1 it is (½, 0). Device sampling functions take component index coordinates.
-- Only y wraps. Both x neighbors must be in bounds. Gather returns NaN for an invalid component. Scatter skips that component and writes 0 to its validity flag. Check flags before consuming the result.
+- Only y wraps. All x neighbors must be in bounds. Gather returns NaN for an invalid component. Scatter skips that component and writes 0 to its validity flag. Check flags before consuming the result.
 - Gather overwrites. Scatter adds to caller-owned storage. Clear it before a fresh accumulation and keep inputs and outputs separate. Metadata checks do not read coordinates.
 - `direct_forcing` computes `gain * (target - sampled)` using one coefficient or one per marker. Include the appropriate quadrature and unit conversions. Scatter applies the transpose of interpolation. The application owns fluid updates, pressure projection and any further corrections.
+
+## Moving boundaries and cubic interpolation
+
+- Swap the gather and scatter pair together for `ibm.gather_cubic_mac2d` and `ibm.scatter_add_cubic_mac2d`. Catmull–Rom interpolation has continuous first derivatives and can overshoot. Its 4×4 stencil requires `1 <= x < nx - 2` in component index coordinates and `ny >= 4`.
+- Launch `ibm.rigid_markers` with one thread per local offset. Pass single-element `wp.vec3d` arrays for pose (x, y, angle in radians) and velocity (vx, vy, angular speed). Use the resulting unwrapped positions and targets with either transfer pair. Accumulate the opposite impulse and moment in a zeroed three-element FP64 array with `ibm.rigid_reaction`.
+- [Moving boundary and gradient tests](tests/test_cubic.py) cover all six pose and velocity components. Run `python examples/refinement.py --device cuda:0` with CuPy to compare interpolation errors, cylinder slip and pressure backends.
 
 ## Reference simulations
 
@@ -84,7 +90,7 @@ warp-fsi run case.json --output runs/first
 warp-fsi run case.json --restart runs/first/state.npz --output runs/second
 ```
 
-Choose `cylinder`, `free` or `feedback` to generate an editable case. Each run saves its inputs, history, diagnostics, restart state and optional gradients. Use a fresh output directory. Restarted gradients cover the new window only.
+Set `"interpolation": "cubic"` inside the JSON `solver` object to opt in. The default is linear. Choose `cylinder`, `free` or `feedback` to generate an editable case. Each run saves its inputs, history, diagnostics, restart state and optional gradients. Use a fresh output directory. Restarted gradients cover the new window only.
 
 From a checkout, run `python -m pip install -e '.[test,hydrogym]'` and `python -m pytest -q --device cpu`. Add `--long-cases` to compare full cylinder trajectories. Validation covers CPU and NVIDIA GB10. Other GPU models, the vibration lock-in range and lift phase still need independent verification.
 

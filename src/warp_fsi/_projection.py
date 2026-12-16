@@ -11,19 +11,28 @@ def divergence(u):
 
 
 class Projector:
-    """Reusable FFT plan for periodic or prescribed inlet / zero pressure exit flow.
+    """Reusable pressure plan for periodic or prescribed inlet / zero pressure exit flow.
 
     Pass distinct contiguous float64 arrays and, when differentiating, the
     recording wp.Tape. Keep all launches and backward on the same stream.
     """
 
-    def __init__(self, n, *, device=None, inlet=False):
+    def __init__(self, n, *, device=None, inlet=False, backend="fft"):
         if type(n) is not int or n < 2 or type(inlet) is not bool:
             raise ValueError("Expected integer n >= 2 and boolean inlet")
         self.device = wp.get_device(device)
         self.n = n
         self.inlet = inlet
         self.outlet = None
+        self._spectral = None
+        if backend == "warp":
+            from ._spectral import Spectral
+
+            self.xp = np
+            self._spectral = Spectral(n, inlet, self.device)
+            return
+        if backend != "fft":
+            raise ValueError("Expected fft or warp pressure backend")
         xp = np
         if self.device.is_cuda:
             try:
@@ -59,6 +68,11 @@ class Projector:
         return a.numpy() if self.xp is np else self.xp.from_dlpack(a)
 
     def solve(self, rhs):
+        """Low-level FFT backend hook for NumPy or CuPy arrays."""
+        if self._spectral is not None:
+            raise TypeError(
+                "Use poisson(rhs, phi) with Warp arrays for the warp backend"
+            )
         xp = self.xp
         if self.inlet:
             # Odd about the outlet face, even about the inlet face.
@@ -92,14 +106,22 @@ class Projector:
                     raise ValueError("Projection buffers must not overlap")
                 regions.append((lo, hi))
 
+    def _inverse(self, rhs, phi, *, add=False):
+        if self._spectral is not None:
+            self._spectral.apply(rhs, phi, add)
+        elif add:
+            self.view(phi)[:] += self.solve(self.view(rhs))
+        else:
+            self.view(phi)[:] = self.solve(self.view(rhs))
+
     def _poisson(self, rhs, phi, tape):
-        self.view(phi)[:] = self.solve(self.view(rhs))
+        self._inverse(rhs, phi)
         if tape is not None:
             # Only the scalar inverse Laplacian is symmetric. Warp handles
             # the two different boundary stencils in divergence and correct.
             def backward():
                 with self.scope():
-                    self.view(rhs.grad)[:] += self.solve(self.view(phi.grad))
+                    self._inverse(phi.grad, rhs.grad, add=True)
 
             tape.record_func(backward, [rhs, phi])
 
@@ -143,7 +165,7 @@ class Projector:
                     adj_outputs=[out.grad],
                     adjoint=True,
                 )
-                self.view(rhs.grad)[:] = self.solve(self.view(phi.grad))
+                self._inverse(phi.grad, rhs.grad)
                 wp.launch(
                     flow.divergence,
                     rhs.shape,

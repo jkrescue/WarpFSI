@@ -4,13 +4,23 @@ import pytest
 from warp_fsi import Solver
 
 
-@pytest.mark.parametrize("mode", ["coupled", "oscillator"])
+@pytest.mark.parametrize(
+    "mode,scheme",
+    [("coupled", "linear"), ("coupled", "cubic"), ("oscillator", "linear")],
+)
 @pytest.mark.parametrize("substeps", [1, 4])
-def test_replay(device, substeps, mode):
+def test_replay(device, substeps, mode, scheme):
     pytest.importorskip("hydrogym")
     from warp_fsi.hydro import make_env
 
-    config = dict(device=device, mode=mode, n=32, initial=(0.23, 0.01), damping=0.1)
+    config = dict(
+        device=device,
+        mode=mode,
+        interpolation=scheme,
+        n=32,
+        initial=(0.23, 0.01),
+        damping=0.1,
+    )
     env = make_env(substeps=substeps, **config)
     actions = [0.2, -0.1, 0.5]
     model = Solver(**config)

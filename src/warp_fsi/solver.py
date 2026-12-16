@@ -41,6 +41,7 @@ class Solver:
         iters=6,
         marker_spacing=1.5,
         marker_phase=0.0,
+        interpolation="linear",
         advection="advective",
         dt=0.5,
         mass=None,
@@ -76,6 +77,9 @@ class Solver:
             raise ValueError("Unknown advection scheme")
         if not 0 <= marker_phase < 1:
             raise ValueError("Marker phase must be a fraction in [0, 1)")
+        if interpolation not in ("linear", "cubic"):
+            raise ValueError("Unknown IBM interpolation")
+        self.interpolation = interpolation
         self.marker_phase = float(marker_phase)
         self.advection = advection
         self.inlet = inlet
@@ -179,7 +183,9 @@ class Solver:
         impulse = wp.zeros(2, dtype=wp.float64, requires_grad=grad)
         slip = wp.empty((self.count, 2), dtype=wp.float64)
         wp.launch(
-            ibm.transverse_correction,
+            ibm.transverse_correction_cubic
+            if self.interpolation == "cubic"
+            else ibm.transverse_correction,
             slip.shape,
             inputs=[
                 u,

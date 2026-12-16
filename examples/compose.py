@@ -6,7 +6,7 @@ import warp as wp
 from warp_fsi import flow, ibm, structure
 
 
-def trajectory(actions, *, device="cpu", inlet=True):
+def trajectory(actions, *, device="cpu", inlet=True, backend="warp"):
     n, diameter, dt = 32, 8, 0.5
     mass = np.pi * (diameter / 2) ** 2
     count = round(np.pi * diameter / 1.5)
@@ -16,7 +16,7 @@ def trajectory(actions, *, device="cpu", inlet=True):
     initial = np.zeros((2, n, n))
     initial[0] = 0.1
     with wp.ScopedDevice(device):
-        plan = flow.Projector(n, inlet=inlet)
+        plan = flow.Projector(n, inlet=inlet, backend=backend)
         markers = wp.array(points, dtype=wp.float64)
         force = wp.array(actions, dtype=wp.float64, requires_grad=True)
         u = wp.array(initial, dtype=wp.float64, requires_grad=True)
