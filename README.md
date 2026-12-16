@@ -5,11 +5,11 @@
 [![Jupyter](https://img.shields.io/badge/Jupyter-5%20recipes-cc5116?style=flat-square&logo=jupyter&logoColor=white)](#gpu-recipes)
 [![License](https://img.shields.io/badge/License-Apache%202.0-3768a6?style=flat-square)](LICENSE.md)
 
-[Installation](#build) · [Quickstart](#quickstart) · [Fluid–structure interaction](#fluid-structure-interaction) · [Notebooks](#gpu-recipes) · [Examples](#running-examples) · [API](#api-guide) · [中文研究说明](warp/examples/ibm/README.zh.md)
+[Installation](#build) · [Quickstart](#quickstart) · [Fluid–structure interaction](#fluid-structure-interaction) · [Notebooks](#gpu-recipes) · [Examples](#running-examples) · [API](#api-guide) · [中文研究说明](recipes/README.md)
 
-[![Two immersed hydrofoils with prescribed heave and pitch. Dots mark the moving boundaries. Colors show signed vorticity.](docs/img/ibm_tandem.gif)](warp/examples/ibm/02_tandem.ipynb)
+[![Two immersed hydrofoils with prescribed heave and pitch. Dots mark the moving boundaries. Colors show signed vorticity.](recipes/assets/tandem.gif)](recipes/02_tandem.ipynb)
 
-**Tandem hydrofoils** · Re = 200 · 90° phase lag · [Reproduce the animation](warp/examples/ibm/02_tandem.ipynb)
+**Tandem hydrofoils** · Re = 200 · 90° phase lag · [Reproduce the animation](recipes/02_tandem.ipynb)
 
 This research build of [NVIDIA Warp](https://github.com/NVIDIA/warp/tree/40a8800023bc5cdd142bbaabe9dec658d2de853c) adds the immersed boundary method (IBM) for 2D flow and fluid–structure interaction. Compose `warp.ibm` kernels with `wp.launch` and differentiate coupled steps with `wp.Tape`.
 
@@ -68,13 +68,13 @@ with wp.ScopedDevice("cuda:0"):
     print("Gain derivative", gain.grad.numpy())  # [-2.]
 ```
 
-The all-ones seed gives every face equal weight. The interpolation weights sum to one, so the total is `-2 * gain`. This example stops before pressure projection. [Notebook 01](warp/examples/ibm/01_transfer.ipynb) adds a custom wall law inside a Warp kernel and checks its derivative with central differences.
+The all-ones seed gives every face equal weight. The interpolation weights sum to one, so the total is `-2 * gain`. This example stops before pressure projection. [Notebook 01](recipes/01_transfer.ipynb) adds a custom wall law inside a Warp kernel and checks its derivative with central differences.
 
 ## Fluid-structure interaction
 
 **Can a lateral force and a torque reduce disk vibration?** The disk moves in x and y and rotates against a torsional spring. IBM transfers fluid impulses to all three coordinates. The objective combines lateral displacement, rim travel and actuator effort.
 
-[![Disk motion and the normal and tangential wall directions](docs/img/ibm_disk.png)](warp/examples/ibm/05_damping.ipynb)
+[![Disk motion and the normal and tangential wall directions](recipes/assets/disk.png)](recipes/05_damping.ipynb)
 
 Run this independent example after installation. It uses the [disk recipe](warp/examples/ibm/example_damping.py) to assemble `wp.ibm.advance_coupled` and record the trajectory on a Warp tape.
 
@@ -94,11 +94,11 @@ active = simulate(plan, control)
 print(f"Cost {passive.cost:.4f} -> {active.cost:.4f}")
 ```
 
-The 96-step GB10 run gives approximately `3.2637 -> 2.1313`. The input acts on the support. The positions and velocities are solved at every step. [Notebook 05](warp/examples/ibm/05_damping.ipynb) compares zero and finite coupling, checks wall slip and torque, and replays the controls at half the time step.
+The 96-step GB10 run gives approximately `3.2637 -> 2.1313`. The input acts on the support. The positions and velocities are solved at every step. [Notebook 05](recipes/05_damping.ipynb) compares zero and finite coupling, checks wall slip and torque, and replays the controls at half the time step.
 
 ## GPU recipes
 
-Launch JupyterLab from the checkout. Open any notebook in `warp/examples/ibm/` with the current Python kernel and run all cells. Each starts independently on `cuda:0`.
+Launch JupyterLab from the checkout. Open any notebook in [`recipes/`](recipes/) with the current Python kernel and run all cells. Each starts independently on `cuda:0`.
 
 ```bash
 uv pip install jupyterlab ipykernel matplotlib
@@ -109,11 +109,11 @@ python -m jupyterlab
 
 | Notebook | IBM calculation | Check |
 |---|---|---|
-| [<img src="docs/img/ibm_transfer.png" width="265" alt="Case 01">](warp/examples/ibm/01_transfer.ipynb)<br>[01 · Marker transfer](warp/examples/ibm/01_transfer.ipynb) | Write a wall law inside a Warp kernel | Compare the gain derivative with finite differences |
-| [<img src="docs/img/ibm_foils.png" width="265" alt="Case 02">](warp/examples/ibm/02_tandem.ipynb)<br>[02 · Tandem hydrofoils](warp/examples/ibm/02_tandem.ipynb) | Move two immersed surfaces on a fixed mesh | Measure slip on each foil and render vorticity |
-| [<img src="docs/img/ibm_inverse.png" width="265" alt="Case 03">](warp/examples/ibm/03_identify.ipynb)<br>[03 · Coupled inversion](warp/examples/ibm/03_identify.ipynb) | Transfer reaction impulses to a spring-mounted body | Recover stiffness, viscosity and inlet speed from synthetic data |
-| [<img src="docs/img/ibm_ellipse.png" width="265" alt="Case 04">](warp/examples/ibm/04_shape.ipynb)<br>[04 · Shape optimization](warp/examples/ibm/04_shape.ipynb) | Differentiate marker positions and quadrature weights | Reduce integrated squared displacement at fixed area |
-| [<img src="docs/img/ibm_disk.png" width="265" alt="Case 05">](warp/examples/ibm/05_damping.ipynb)<br>[05 · Immersed disk](warp/examples/ibm/05_damping.ipynb) | Compare wall slip and reactions across IBM iterations | Check force and torque gradients, then replay the optimized controls at half the time step |
+| [<img src="recipes/assets/transfer.png" width="265" alt="Case 01">](recipes/01_transfer.ipynb)<br>[01 · Marker transfer](recipes/01_transfer.ipynb) | Write a wall law inside a Warp kernel | Compare the gain derivative with finite differences |
+| [<img src="recipes/assets/foils.png" width="265" alt="Case 02">](recipes/02_tandem.ipynb)<br>[02 · Tandem hydrofoils](recipes/02_tandem.ipynb) | Move two immersed surfaces on a fixed mesh | Measure slip on each foil and render vorticity |
+| [<img src="recipes/assets/inverse.png" width="265" alt="Case 03">](recipes/03_identify.ipynb)<br>[03 · Coupled inversion](recipes/03_identify.ipynb) | Transfer reaction impulses to a spring-mounted body | Recover stiffness, viscosity and inlet speed from synthetic data |
+| [<img src="recipes/assets/ellipse.png" width="265" alt="Case 04">](recipes/04_shape.ipynb)<br>[04 · Shape optimization](recipes/04_shape.ipynb) | Differentiate marker positions and quadrature weights | Reduce integrated squared displacement at fixed area |
+| [<img src="recipes/assets/disk.png" width="265" alt="Case 05">](recipes/05_damping.ipynb)<br>[05 · Immersed disk](recipes/05_damping.ipynb) | Compare wall slip and reactions across IBM iterations | Check force and torque gradients, then replay the optimized controls at half the time step |
 
 ## Running examples
 
