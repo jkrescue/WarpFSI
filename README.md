@@ -109,5 +109,8 @@ Run `python -m examples.validate --level 1 --device cpu` from the repository roo
 | 3 | Vortex shedding, Re 100 | Experimental Strouhal number |
 | 4 | Spring-mounted cylinder | Body and wake frequencies at eight reduced velocities |
 | 5 | HydroGym control | RMS displacement and work from a shared restart |
+| 6 | Moving cylinder, Re 100 | Transverse momentum, estimated lift phase, free response and gain derivatives |
+
+Level 6 runs four long trajectories plus forced motion and feedback checks. Load estimates include the change in momentum of the fluid inside the cylinder. See [case definitions and limits](WarpFSI.md) before comparing phases.
 
 [Methods and API (Chinese)](WarpFSI.md) · [Examples](examples/) · [Benchmark data](results/)

@@ -62,3 +62,34 @@ def test_policy_restart(device):
     assert result["free"]["net_work"] == 0
     assert result["feedback"]["net_work"] < 0
     assert result["feedback"]["max_div"] < 1e-12
+
+
+def test_disk_and_harmonic():
+    from examples.loads import disk_rule, harmonic
+
+    points, weights = disk_rule(8, 12)
+    assert weights.sum() == pytest.approx(16 * np.pi)
+    np.testing.assert_allclose(weights @ points, 0.0, atol=1e-12)
+    np.testing.assert_allclose(weights @ (points**2), 64 * np.pi, atol=1e-12)
+    theta = np.arange(100) * 2 * np.pi / 50
+    y = 1.4 * np.sin(theta - np.pi / 3) + 0.7 * np.sin(2 * theta) + 0.2
+    assert harmonic(theta, y) == pytest.approx(dict(amplitude=1.4, phase_deg=-60.0))
+
+
+def test_transverse_balance(device):
+    from examples.loads import oscillating
+
+    result = oscillating(device, "conservative", 0.75, d=8, cycles=2)
+    assert result["samples"] == 50
+    assert max(result["balance_error_cl"]) < 1e-10
+    assert result["quadrature_error_cl"] < 5e-4
+    assert result["raw"]["amplitude"] > result["integrated"]["amplitude"] > 0.1
+
+
+@pytest.mark.parametrize("scheme,h", [("advective", 1.5), ("conservative", 0.75)])
+def test_wake_gain(device, scheme, h):
+    result = validate.gain_gradient(device, scheme, h, warmup=32, steps=40)
+    assert abs(result["adjoint"]) > 1e-6
+    np.testing.assert_allclose(
+        result["central"], result["adjoint"], rtol=2e-6, atol=1e-9
+    )

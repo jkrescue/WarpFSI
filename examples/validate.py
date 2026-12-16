@@ -8,9 +8,9 @@ from tempfile import TemporaryDirectory
 import numpy as np
 import warp as wp
 
-from examples import motion, vortex, wake
+from examples import loads, motion, vortex, wake
 from examples.review import frequency
-from warp_fsi import Case
+from warp_fsi import Case, Solver
 from warp_fsi.device import resolve
 
 # Experimental values and measurement definitions are cited in WarpFSI.md.
@@ -111,7 +111,7 @@ def response(rows, ur):
     )
 
 
-def sweep(device, ur):
+def sweep(device, ur, *, advection="advective", spacing=1.5):
     return response(
         list(
             motion.trace(
@@ -121,6 +121,8 @@ def sweep(device, ur):
                 cycles=(144 + ur - 1) // ur,
                 interpolation="cubic",
                 probe=True,
+                advection=advection,
+                spacing=spacing,
             )
         ),
         ur,
@@ -178,10 +180,63 @@ def control(device, *, blocks=600):
         return result
 
 
+def gain_gradient(device, advection, spacing, *, warmup=10800, steps=900):
+    """One gain shared by every step, with a fixed uncontrolled initial wake."""
+    cfg = Case.preset("free").solver
+    gain = 0.4 * np.sqrt(cfg["mass"] * cfg["stiffness"] / 2)
+    s = Solver(
+        **cfg,
+        device=device,
+        interpolation="cubic",
+        advection=advection,
+        marker_spacing=spacing,
+    )
+    with TemporaryDirectory() as folder:
+        path = Path(folder) / "start.npz"
+        s.rollout(np.zeros(warmup))
+        s.save(path)
+        _, loss, g = s.rollout(
+            np.full(steps, gain), feedback=True, gradient=True, checkpoint_interval=16
+        )
+
+        def evaluate(k):
+            s.load(path)
+            return s.rollout(np.full(steps, k), feedback=True)[1]
+
+        fd = [(evaluate(gain + h) - evaluate(gain - h)) / (2 * h) for h in (1e-4, 5e-5)]
+        return dict(
+            steps=steps,
+            warmup=warmup,
+            gain=float(gain),
+            cost=loss,
+            adjoint=float(g.sum()),
+            central=fd,
+        )
+
+
+def moving_cylinder(device):
+    """Factorial free response plus detailed checks for the two endpoints."""
+    report = []
+    for advection in ("advective", "conservative"):
+        for spacing in (1.5, 0.75):
+            row = dict(
+                advection=advection,
+                spacing=spacing,
+                free=sweep(device, 6, advection=advection, spacing=spacing),
+            )
+            if (advection, spacing) in (("advective", 1.5), ("conservative", 0.75)):
+                row["forced"] = loads.oscillating(device, advection, spacing)
+                row["feedback"] = gain_gradient(device, advection, spacing)
+            report.append(row)
+    return report
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--device", default="auto")
-    p.add_argument("--level", choices=["1", "2", "3", "4", "5", "all"], required=True)
+    p.add_argument(
+        "--level", choices=["1", "2", "3", "4", "5", "6", "all"], required=True
+    )
     args = p.parse_args()
     if hasattr(wp.config, "log_level"):
         wp.config.log_level = wp.LOG_WARNING
@@ -194,6 +249,7 @@ def main():
         "shedding": lambda: stationary(device, 100, 288, 12),
         "viv": lambda: [sweep(device, u) for u in range(3, 11)],
         "control": lambda: control(device),
+        "moving_cylinder": lambda: moving_cylinder(device),
     }
     if args.level == "all":
         report = dict(

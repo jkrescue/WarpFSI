@@ -22,6 +22,7 @@ def trace(
     advection="advective",
     interpolation="linear",
     probe=False,
+    spacing=1.5,
 ):
     if probe and (n % 2 or 2.5 * d >= n / 2 or not float(2.5 * d).is_integer()):
         raise ValueError(
@@ -35,6 +36,7 @@ def trace(
         device=device,
         advection=advection,
         interpolation=interpolation,
+        marker_spacing=spacing,
         n=n,
         iters=iters,
         diameter=d,
@@ -84,6 +86,7 @@ if __name__ == "__main__":
     )
     p.add_argument("--interpolation", choices=["linear", "cubic"], default="linear")
     p.add_argument("--probe", action="store_true")
+    p.add_argument("--spacing", type=float, default=1.5)
     p.add_argument("--device", default="auto")
     p.add_argument("--cycles", type=int, default=14)
     p.add_argument("--iters", type=int, default=6)
