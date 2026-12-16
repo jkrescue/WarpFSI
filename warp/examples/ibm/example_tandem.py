@@ -51,7 +51,7 @@ def simulate(folder, device, cycles=8):
     """Advance with unit time steps and save the last period only."""
     print("step rms_slip/U interior_max_div max_component")
     with wp.ScopedDevice(device):
-        project = wp.ibm.PressureProjector(N, inlet=True)
+        project = wp.ibm.PressureProjector(N, inlet=True, backend="fft")
         grid = wp.ibm.make_grid_2d()
         local = wp.array(foil(), dtype=wp.float64)
         m = len(local)

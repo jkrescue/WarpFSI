@@ -4,6 +4,7 @@
 """Pressure impulse on a unit square MAC lattice."""
 
 from contextlib import contextmanager
+from typing import Literal
 
 import numpy as np
 
@@ -15,11 +16,28 @@ from warp._src.ibm import flow
 class PressureProjector:
     """Reusable pressure plan for periodic or prescribed inlet / zero pressure exit flow.
 
-    Pass distinct contiguous float64 arrays and, when differentiating, the
-    recording wp.Tape. Keep all launches and backward on the same stream.
+    Pass distinct contiguous FP64 arrays and, when differentiating, the
+    recording :class:`warp.Tape`. Keep all launches and backward on the same stream.
+
+    Args:
+        n: Number of cells per side of the square grid.
+        device: Warp device owning the input, output and scratch arrays.
+        inlet: Prescribe inlet velocity and zero outlet pressure in x. Otherwise x is periodic.
+            Both modes are periodic in y.
+        backend: ``"warp"`` uses separable transforms for small grids without extra dependencies.
+            For larger grids use ``"fft"``, which uses NumPy on CPU and CuPy on CUDA.
+
+    Example:
+        >>> import warp.ibm
+        >>> plan = wp.ibm.PressureProjector(8)
+        >>> rhs = wp.zeros((8, 8), dtype=wp.float64)
+        >>> phi = wp.empty_like(rhs)
+        >>> plan.poisson(rhs, phi)
+        >>> phi.numpy().sum().item()
+        0.0
     """
 
-    def __init__(self, n, *, device: DeviceLike = None, inlet=False, backend="fft"):
+    def __init__(self, n, *, device: DeviceLike = None, inlet=False, backend: Literal["warp", "fft"] = "warp"):
         if type(n) is not int or n < 2 or type(inlet) is not bool:
             raise ValueError("Expected integer n >= 2 and boolean inlet")
         self.device = wp.get_device(device)

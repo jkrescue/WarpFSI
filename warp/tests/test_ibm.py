@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 WarpFSI contributors. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
+import importlib.util
 import unittest
 
 import numpy as np
@@ -143,6 +144,54 @@ def test_rigid_reaction(test, device):
         np.testing.assert_allclose(reaction.numpy(), [-2, -3, 8], atol=1e-14)
 
 
+def test_pressure_projection(test, device, backend):
+    """Check the Poisson residual and transpose on an odd grid for both boundary conditions."""
+    if backend == "fft" and wp.get_device(device).is_cuda and importlib.util.find_spec("cupy") is None:
+        test.skipTest("CUDA FFT requires CuPy")
+    n = 11
+    rng = np.random.default_rng(91)
+    field = rng.standard_normal((2, n, n))
+    probe = rng.standard_normal(field.shape)
+    with wp.ScopedDevice(device):
+        for inlet in (False, True):
+            plan = wp.ibm.PressureProjector(n, inlet=inlet, backend=backend)
+            u = wp.array(field, dtype=wp.float64, requires_grad=True)
+            out = wp.empty_like(u)
+            rhs = wp.empty((n, n), dtype=wp.float64, requires_grad=True)
+            phi = wp.empty_like(rhs)
+            with wp.Tape() as tape:
+                plan(u, out, rhs=rhs, phi=phi, tape=tape)
+            result = out.numpy()
+            p = phi.numpy()
+            # Neumann at the inlet and zero pressure at the outlet face.
+            left, right = np.roll(p, 1, axis=0), np.roll(p, -1, axis=0)
+            if inlet:
+                left[0], right[-1] = p[0], -p[-1]
+                np.testing.assert_array_equal(result[0, 0], field[0, 0])
+            else:
+                test.assertAlmostEqual(p.mean(), 0.0)
+            laplacian = left + right + np.roll(p, 1, axis=1) + np.roll(p, -1, axis=1) - 4 * p
+            np.testing.assert_allclose(laplacian, rhs.numpy(), rtol=0, atol=1e-12)
+            next_x = np.roll(result[0], -1, axis=0)
+            if inlet:
+                next_x[-1] = field[0, -1] + 2 * p[-1]
+            divergence = next_x - result[0] + np.roll(result[1], -1, axis=1) - result[1]
+            np.testing.assert_allclose(divergence, 0, atol=1e-12)
+            tape.backward(grads={out: wp.array(probe, dtype=wp.float64)})
+            np.testing.assert_allclose(np.sum(result * probe), np.sum(field * u.grad.numpy()), atol=1e-11, rtol=0)
+
+
+def test_projection_buffers(test, device):
+    with wp.ScopedDevice(device):
+        plan = wp.ibm.PressureProjector(8)
+        u = wp.zeros((2, 8, 8), dtype=wp.float64)
+        rhs = wp.empty((8, 8), dtype=wp.float64)
+        with test.assertRaisesRegex(ValueError, "overlap"):
+            plan(u, u, rhs=rhs, phi=wp.empty_like(rhs))
+        with test.assertRaisesRegex(ValueError, "overlap"):
+            plan.poisson(rhs, rhs)
+
+
 class TestIBM(unittest.TestCase):
     def test_grid(self):
         with self.assertRaises(ValueError):
@@ -152,6 +201,9 @@ class TestIBM(unittest.TestCase):
 
 
 devices = get_test_devices()
+add_function_test(TestIBM, "test_projection_buffers", test_projection_buffers, devices=devices)
+for backend in ("warp", "fft"):
+    add_function_test(TestIBM, f"test_projection_{backend}", test_pressure_projection, devices=devices, backend=backend)
 add_function_test(TestIBM, "test_rigid_reaction", test_rigid_reaction, devices=devices)
 add_function_test(TestIBM, "test_circle_equivalence", test_circle_equivalence, devices=devices)
 add_function_test(TestIBM, "test_ellipse_sensitivities", test_ellipse_sensitivities, devices=devices)

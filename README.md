@@ -29,6 +29,8 @@ uv pip install -e .
 python -c 'import warp as wp, warp.ibm; print(wp.get_device("cuda:0").name, wp.ibm.__name__)'
 ```
 
+For a local Linux wheel, run `uv build --wheel -C--build-option=--manylinux=linux` after compiling. Build on the target architecture with a compatible system toolchain. The [research release](https://github.com/jkrescue/WarpFSI/releases/tag/ibm-2026.12.1) lists the tested environment.
+
 ## First boundary correction
 
 Sample a unit flow at a stationary marker, compute the impulse and spread it back to the staggered grid. With a gain of 0.5 the two components sum to −1. This is one correction before pressure projection.
@@ -53,7 +55,7 @@ with wp.ScopedDevice("cuda:0"):
 
 ## GPU recipes
 
-Run JupyterLab from the checkout. Choose the environment above and run the cells in order. All notebooks start on `cuda:0`. The hydrofoil example uses CuPy for FFT projection. For CUDA 12, replace `cupy-cuda13x` with `cupy-cuda12x`.
+Run JupyterLab from the checkout. Choose the environment above and run the cells in order. All notebooks start on `cuda:0`. The default pressure solver uses Warp alone. The larger hydrofoil case selects `backend="fft"` and uses CuPy on CUDA. For CUDA 12, replace `cupy-cuda13x` with `cupy-cuda12x`.
 
 ```bash
 uv pip install jupyterlab ipykernel matplotlib cupy-cuda13x
