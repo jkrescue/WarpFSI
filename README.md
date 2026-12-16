@@ -92,6 +92,18 @@ warp-fsi run case.json --restart runs/first/state.npz --output runs/second
 
 Set `"interpolation": "cubic"` inside the JSON `solver` object to opt in. The default is linear. Choose `cylinder`, `free` or `feedback` to generate an editable case. Each run saves its inputs, history, diagnostics, restart state and optional gradients. Use a fresh output directory. Restarted gradients cover the new window only.
 
+## Validation
+
 From a checkout, run `python -m pip install -e '.[test,hydrogym]'` and `python -m pytest -q --device cpu`. Add `--long-cases` to compare full cylinder trajectories. Validation covers CPU and NVIDIA GB10. Other GPU models, the vibration lock-in range and lift phase still need independent verification.
+
+Run `python -m examples.validate --level 1 --device cpu` from the repository root. Select a level or use `--level all` for the [full report](results/benchmarks.json). For CUDA, install the matching CuPy extra and select `--device cuda:0`.
+
+| Level | Case | Measure |
+|---|---|---|
+| 1 | Taylor–Green vortex | Velocity error and convergence order |
+| 2 | Steady cylinder, Re 20 and 40 | Experimental wake length, grid and domain sensitivity |
+| 3 | Vortex shedding, Re 100 | Experimental Strouhal number |
+| 4 | Spring-mounted cylinder | Body and wake frequencies at eight reduced velocities |
+| 5 | HydroGym control | RMS displacement and work from a shared restart |
 
 [Methods and API (Chinese)](WarpFSI.md) · [Examples](examples/) · [Benchmark data](results/)

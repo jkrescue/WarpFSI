@@ -25,6 +25,7 @@ def main():
         p.add_argument("--" + name, type=int, default=value)
     p.add_argument("--dt", type=float, default=1.0)
     p.add_argument("--re", type=float, default=40.0)
+    p.add_argument("--interpolation", choices=["linear", "cubic"], default="linear")
     p.add_argument("--spacing", type=float, default=1.5)
     p.add_argument("--phase", type=float, default=0.0)
     a = p.parse_args()
@@ -36,32 +37,51 @@ def main():
         wp.config.log_level = wp.LOG_WARNING
     else:
         wp.config.quiet = True
+    for row in trace(**vars(a)):
+        print(json.dumps(row, allow_nan=False), flush=True)
+
+
+def trace(
+    *,
+    device,
+    n=192,
+    diameter=12,
+    dt=1.0,
+    iters=6,
+    advection="advective",
+    spacing=1.5,
+    phase=0.0,
+    interpolation="linear",
+    re=40.0,
+    samples=1,
+    periods=40,
+):
     s = Solver(
-        device=a.device,
-        n=a.n,
-        diameter=a.diameter,
-        dt=a.dt,
+        device=device,
+        n=n,
+        diameter=diameter,
+        dt=dt,
         inlet=True,
-        iters=a.iters,
-        advection=a.advection,
-        marker_spacing=a.spacing,
-        marker_phase=a.phase,
-        reynolds=a.re,
+        iters=iters,
+        advection=advection,
+        marker_spacing=spacing,
+        interpolation=interpolation,
+        marker_phase=phase,
+        reynolds=re,
     )
-    if a.re >= 80:
+    if re >= 80:
         # Small, localized wake perturbation to break discrete mirror symmetry.
-        i, j = np.indices((a.n, a.n))
-        field = np.zeros((2, a.n, a.n))
+        i, j = np.indices((n, n))
+        field = np.zeros((2, n, n))
         field[0] = 0.1
         field[1] = 0.002 * np.exp(
-            -((i + 0.5 - a.n / 2 - a.diameter) ** 2 + (j - a.n / 2) ** 2)
-            / a.diameter**2
+            -((i + 0.5 - n / 2 - diameter) ** 2 + (j - n / 2) ** 2) / diameter**2
         )
         s.reset(field=field)
-    stride = max(1, round(a.diameter / (0.1 * a.dt * a.samples)))
-    for _ in range(a.periods * a.samples):
+    stride = max(1, round(diameter / (0.1 * dt * samples)))
+    for _ in range(periods * samples):
         s.rollout(np.zeros(stride))
-        print(json.dumps(s.wake(), allow_nan=False), flush=True)
+        yield s.wake()
 
 
 if __name__ == "__main__":

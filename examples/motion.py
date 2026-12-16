@@ -20,7 +20,13 @@ def trace(
     cycles=14,
     iters=6,
     advection="advective",
+    interpolation="linear",
+    probe=False,
 ):
+    if probe and (n % 2 or 2.5 * d >= n / 2 or not float(2.5 * d).is_integer()):
+        raise ValueError(
+            "The centerline probe requires even n and an integer 2.5D inside the domain"
+        )
     speed = 0.1
     omega = 2 * np.pi * speed / (d * ur)
     mass = np.pi * (d / 2) ** 2
@@ -28,6 +34,7 @@ def trace(
     s = Solver(
         device=device,
         advection=advection,
+        interpolation=interpolation,
         n=n,
         iters=iters,
         diameter=d,
@@ -51,7 +58,7 @@ def trace(
             force = np.full(stride, np.clip(control, -1, 1))
         state, _, _ = s.rollout(force)
         data = s.diagnostics()
-        yield dict(
+        row = dict(
             t=state.time * speed / d,
             y=state.y / d,
             v=state.velocity / speed,
@@ -60,6 +67,13 @@ def trace(
             slip=data["slip"],
             div=data["max_div"],
         )
+        if probe:
+            # Centerline v at 2.5D downstream, averaged across the two MAC faces.
+            i = round(n / 2 + 2.5 * d)
+            row["wake_v"] = float(
+                s.u[1, i - 1 : i + 1, n // 2 : n // 2 + 1].numpy().mean() / speed
+            )
+        yield row
 
 
 if __name__ == "__main__":
@@ -68,6 +82,8 @@ if __name__ == "__main__":
     p.add_argument(
         "--advection", choices=["advective", "conservative"], default="advective"
     )
+    p.add_argument("--interpolation", choices=["linear", "cubic"], default="linear")
+    p.add_argument("--probe", action="store_true")
     p.add_argument("--device", default="auto")
     p.add_argument("--cycles", type=int, default=14)
     p.add_argument("--iters", type=int, default=6)
