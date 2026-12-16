@@ -104,6 +104,21 @@ done
 2. Compare costs across all modes and gradients between full and segmented runs. The notebook checks gradients with relative tolerance 1e-8 and absolute tolerance 1e-10.
 3. Change only the checkpoint interval. Compare median runtime and memory on the same GPU. Small cases may see little benefit from replay.
 
+## Tandem hydrofoils
+
+[09 · Notebook](notebooks/09_tandem.ipynb) · [Warp simulation](tandem.py) · [Renderer](plot_tandem.py)
+
+1. Set up two NACA 0018 sections on a 448 × 448 MAC grid. The pivots are 2.5 chords apart. The rear foil lags by 90°. Both follow prescribed heave (0.48 chord amplitude) and pitch (38° amplitude) about the quarter chord. Fluid loads do not alter the motion.
+2. Run eight periods at Re = 200. Each step updates marker positions and velocities with `rigid_markers`, then repeats the gather, direct forcing, scatter and projection sequence four times. Reserve about 225 MiB for the last period.
+
+```bash
+python -m examples.tandem runs/tandem --device cuda:0
+python -m examples.plot_tandem runs/tandem runs/tandem.gif
+```
+
+3. Inspect the last 72 log entries. On GB10, the mean of the RMS marker slip divided by inlet speed was 0.0190 and the maximum interior divergence was below 1e-12. These checks measure boundary enforcement and incompressibility. They do not validate thrust or efficiency.
+4. Follow a vortex from the front foil to the rear in the [animation](../results/validation/tandem.gif). Red and blue encode opposite signs of vorticity scaled by chord over inlet speed. Short strokes follow instantaneous flow. Mint dots show every second marker and the background grid shows every fifth mesh line.
+
 ## IBM data contract
 
 - The 2D MAC operators use FP64 fields `(2, nx, ny)` and markers `(count, 2)`. Positions are physical coordinates. For component 0 the face offset is (0, ½), for component 1 it is (½, 0). Device sampling functions take component index coordinates.

@@ -6,7 +6,7 @@
   <a href="https://github.com/jkrescue/WarpFSI/releases/latest"><img alt="Release 0.14.0" src="https://img.shields.io/badge/release-v0.14.0-3768a6?style=flat-square"></a>
   <a href="pyproject.toml"><img alt="Python 3.11 or newer" src="https://img.shields.io/badge/Python-3.11%2B-326b9b?style=flat-square&amp;logo=python&amp;logoColor=white"></a>
   <a href="https://github.com/NVIDIA/warp"><img alt="NVIDIA Warp 1.14 to below 2" src="https://img.shields.io/badge/Warp-1.14%20to%20%3C2-548000?style=flat-square&amp;logo=nvidia&amp;logoColor=white"></a>
-  <a href="#recipes"><img alt="Jupyter recipes" src="https://img.shields.io/badge/Jupyter-8%20recipes-cc5116?style=flat-square&amp;logo=jupyter&amp;logoColor=white"></a>
+  <a href="#recipes"><img alt="Jupyter recipes" src="https://img.shields.io/badge/Jupyter-9%20recipes-cc5116?style=flat-square&amp;logo=jupyter&amp;logoColor=white"></a>
   <a href="#installation"><img alt="CUDA 12 or 13" src="https://img.shields.io/badge/CUDA-12%20%7C%2013-416a35?style=flat-square"></a>
 </p>
 
@@ -19,7 +19,9 @@
   <a href="#license">License</a>
 </p>
 
-[![Re 100 cylinder wake and transverse displacement from a 21,600-step simulation](results/validation/planar.png)](examples/README.md#cylinder-wake)
+[![Two pitching and heaving hydrofoils with immersed boundary markers, instantaneous streamlines and signed vorticity](results/validation/tandem.gif)](examples/notebooks/09_tandem.ipynb)
+
+<p align="center">Tandem hydrofoils · Re = 200 · Prescribed motion · <a href="examples/notebooks/09_tandem.ipynb">Run the IBM notebook</a> · <a href="examples/README.md#tandem-hydrofoils">Reproduce the animation</a></p>
 
 WarpFSI solves two-dimensional incompressible flow on a staggered grid and couples it to moving bodies with the immersed boundary method (IBM). Use the flow and structural kernels independently, or differentiate a coupled trajectory with `wp.Tape`. You own the arrays, time loop and objective.
 
@@ -55,7 +57,7 @@ From the repository root, start JupyterLab with `python -m jupyterlab`. Open a n
 
 | Task and CLI steps | Notebook | What you will measure |
 |---|---|---|
-| [🌀 Simulate a cylinder wake](examples/README.md#cylinder-wake) | [Open 01](examples/notebooks/01_wake.ipynb) | Reproduce the figure above and check transverse displacement |
+| [🌀 Simulate a cylinder wake](examples/README.md#cylinder-wake) | [Open 01](examples/notebooks/01_wake.ipynb) | Plot the wake and check transverse displacement |
 | [⚙️ Restart a rotating disk](examples/README.md#rotating-disk) | [Open 02](examples/notebooks/02_spin.ipynb) | Check angular velocity, torque and restart continuity |
 | [🔬 Assemble an IBM correction](examples/README.md#native-ibm) | [Open 03](examples/notebooks/03_ibm.ipynb) | Differentiate a boundary impulse with native Warp operators |
 | [📐 Estimate fluid viscosity](examples/README.md#analytical-data) | [Open 04](examples/notebooks/04_viscosity.ipynb) | Fit the decay of a shear wave |
@@ -63,6 +65,7 @@ From the repository root, start JupyterLab with `python -m jupyterlab`. Open a n
 | [🎯 Identify three coupled parameters](examples/README.md#joint-inversion) | [Open 06](examples/notebooks/06_inlet.ipynb) | Recover stiffness, viscosity and inlet speed from synthetic observations |
 | [📉 Optimize geometry and stiffness](examples/README.md#shape-design) | [Open 07](examples/notebooks/07_shape.ipynb) | Preserve area and compare designs on three grids |
 | [⏱️ Profile long trajectories](examples/README.md#checkpointing) | [Open 08](examples/notebooks/08_checkpointing.ipynb) | Compare full and checkpointed derivatives, time and memory |
+| [🌊 Simulate tandem hydrofoils](examples/README.md#tandem-hydrofoils) | [Open 09](examples/notebooks/09_tandem.ipynb) | Track moving IBM markers and visualize wake interactions |
 
 ## Native Warp
 

@@ -42,3 +42,29 @@ def test_planar_plot(device, tmp_path):
     assert image.read_bytes().startswith(b"\x89PNG")
     with pytest.raises(FileExistsError):
         plot(run, image)
+
+
+def test_tandem_motion():
+    from examples.tandem import CHORD, PERIOD, foil, motion
+
+    offsets = foil()
+    assert np.ptp(offsets[:, 1]) / CHORD == pytest.approx(0.18, abs=0.001)
+    for step in range(0, PERIOD, PERIOD // 12):
+        front = motion(step, 0)
+        rear = motion(step + PERIOD / 4, 1)
+        np.testing.assert_allclose(
+            rear - front, [[2.5 * CHORD, 0, 0], [0, 0, 0]], atol=1e-12
+        )
+        h = 0.01
+        rate = (motion(step + h, 0)[0] - motion(step - h, 0)[0]) / (2 * h)
+        np.testing.assert_allclose(rate, front[1], atol=1e-10)
+
+
+def test_tandem_banner():
+    image = pytest.importorskip("PIL.Image")
+    from examples.tandem import FRAMES
+
+    with image.open(ROOT / "results/validation/tandem.gif") as gif:
+        assert gif.n_frames == FRAMES
+        assert gif.info["loop"] == 0
+        assert gif.info["duration"] > 0
