@@ -9,11 +9,11 @@ import warp as wp
 from warp_fsi import Solver
 
 
-def decay(n, device):
+def decay(n, device, advection="advective"):
     k = 2 * np.pi / n
     x, y = np.indices((n, n)) * k
     u = 0.1 * np.stack([np.sin(x) * np.cos(y + k / 2), -np.cos(x + k / 2) * np.sin(y)])
-    s = Solver(mode="fluid", n=n, dt=16 / n, device=device)
+    s = Solver(mode="fluid", advection=advection, n=n, dt=16 / n, device=device)
     s.reset(field=u)
     s.rollout(np.zeros(n * n // 16))
     exact = u * np.exp(-2 * s.nu * k * k * s.state.time)
@@ -26,6 +26,9 @@ if __name__ == "__main__":
     else:
         wp.config.quiet = True
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--advection", choices=["advective", "conservative"], default="advective"
+    )
     parser.add_argument("--device", default="auto")
     args = parser.parse_args()
-    print(json.dumps({n: decay(n, args.device) for n in (32, 64, 128)}))
+    print(json.dumps({n: decay(n, args.device, args.advection) for n in (32, 64, 128)}))

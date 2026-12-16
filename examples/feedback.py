@@ -10,11 +10,12 @@ from warp_fsi import Solver
 from warp_fsi.hydro import make_env
 
 
-def check(device, steps=64, truncate=()):
+def check(device, steps=64, truncate=(), advection="advective"):
     if steps < 1 or any(k < 1 or k > steps for k in truncate):
         raise ValueError("Require positive windows no longer than the trajectory")
     cfg = dict(
         device=device,
+        advection=advection,
         n=48,
         diameter=8,
         mode="coupled",
@@ -70,6 +71,7 @@ def check(device, steps=64, truncate=()):
         partial[str(window)] = derivative
     return dict(
         device=str(s.device),
+        advection=advection,
         truncated=partial,
         neighboring_costs=costs,
         steps=steps,
@@ -83,6 +85,9 @@ def check(device, steps=64, truncate=()):
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument(
+        "--advection", choices=["advective", "conservative"], default="advective"
+    )
     p.add_argument("--device", default="auto")
     p.add_argument("--steps", type=int, default=64)
     p.add_argument("--truncate", nargs="+", type=int, default=())

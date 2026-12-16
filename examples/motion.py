@@ -9,13 +9,25 @@ import warp as wp
 from warp_fsi import Solver
 
 
-def trace(case, device, n=192, d=12, ur=6.0, re=100.0, dt=0.8, cycles=14, iters=6):
+def trace(
+    case,
+    device,
+    n=192,
+    d=12,
+    ur=6.0,
+    re=100.0,
+    dt=0.8,
+    cycles=14,
+    iters=6,
+    advection="advective",
+):
     speed = 0.1
     omega = 2 * np.pi * speed / (d * ur)
     mass = np.pi * (d / 2) ** 2
     imposed = case == "forced"
     s = Solver(
         device=device,
+        advection=advection,
         n=n,
         iters=iters,
         diameter=d,
@@ -53,6 +65,9 @@ def trace(case, device, n=192, d=12, ur=6.0, re=100.0, dt=0.8, cycles=14, iters=
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("case", choices=["forced", "free", "feedback"])
+    p.add_argument(
+        "--advection", choices=["advective", "conservative"], default="advective"
+    )
     p.add_argument("--device", default="auto")
     p.add_argument("--cycles", type=int, default=14)
     p.add_argument("--iters", type=int, default=6)

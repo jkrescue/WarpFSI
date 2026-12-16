@@ -34,6 +34,9 @@ def measure(s):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument(
+        "--advection", choices=["advective", "conservative"], default="advective"
+    )
     p.add_argument("--device", default="auto")
     for name, value in [
         ("n", 192),
@@ -45,6 +48,8 @@ def main():
         p.add_argument("--" + name, type=int, default=value)
     p.add_argument("--dt", type=float, default=1.0)
     p.add_argument("--re", type=float, default=40.0)
+    p.add_argument("--spacing", type=float, default=1.5)
+    p.add_argument("--phase", type=float, default=0.0)
     a = p.parse_args()
     if a.n % 2:
         p.error("Use even n to sample the two faces around the centreline")
@@ -61,6 +66,9 @@ def main():
         dt=a.dt,
         inlet=True,
         iters=a.iters,
+        advection=a.advection,
+        marker_spacing=a.spacing,
+        marker_phase=a.phase,
         reynolds=a.re,
     )
     if a.re >= 80:

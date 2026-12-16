@@ -12,11 +12,12 @@ import warp as wp
 from warp_fsi import Solver
 
 
-def measure(device, n, steps, repeats, variant, interval):
+def measure(device, n, steps, repeats, variant, interval, advection="advective"):
     if min(n, steps, repeats, interval) < 1:
         raise ValueError("Positive benchmark dimensions required")
     s = Solver(
         device=device,
+        advection=advection,
         n=n,
         diameter=n / 8,
         inlet=True,
@@ -47,6 +48,7 @@ def measure(device, n, steps, repeats, variant, interval):
         high = wp.get_mempool_used_mem_high(s.device)
     return dict(
         device=s.device.name,
+        advection=advection,
         platform=platform.machine(),
         warp=wp.__version__,
         backend=s.xp.__name__,
@@ -67,6 +69,9 @@ def measure(device, n, steps, repeats, variant, interval):
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("variant", choices=["forward", "full", "segmented"])
+    p.add_argument(
+        "--advection", choices=["advective", "conservative"], default="advective"
+    )
     p.add_argument("--device", default="auto")
     for k, v in dict(n=96, steps=128, repeats=5, interval=8).items():
         p.add_argument("--" + k, type=int, default=v)

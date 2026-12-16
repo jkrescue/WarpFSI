@@ -38,12 +38,14 @@ def drag_balance(before, after, pressure, dt, nu, lo, hi):
     return float(fx(lo) - fx(hi) + fy(lo) - fy(hi) - storage)
 
 
-def check(device, n=192, diameter=12, steps=4800):
+def check(device, n=192, diameter=12, steps=4800, advection="advective"):
     if n < 6 * diameter or steps < 1:
         raise ValueError(
             "Require a domain wider than the control volumes and at least one step"
         )
-    s = Solver(n=n, diameter=diameter, device=device, dt=1.0, inlet=True)
+    s = Solver(
+        n=n, diameter=diameter, device=device, dt=1.0, inlet=True, advection=advection
+    )
     with s._scope():
         probe = _PressureProbe(n, s.xp)
         # No pressure collection until the measured step.
@@ -64,6 +66,7 @@ def check(device, n=192, diameter=12, steps=4800):
     ]
     return dict(
         device=str(s.device),
+        advection=advection,
         n=n,
         diameter=diameter,
         steps=steps,
@@ -75,6 +78,9 @@ def check(device, n=192, diameter=12, steps=4800):
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument(
+        "--advection", choices=["advective", "conservative"], default="advective"
+    )
     p.add_argument("--device", default="auto")
     p.add_argument("--steps", default=4800, type=int)
     if hasattr(wp.config, "log_level"):

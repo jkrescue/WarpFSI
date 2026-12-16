@@ -23,6 +23,9 @@ class State:
 class Solver:
     """Unit spacing/density, default diameter n/4. Mass excludes displaced fluid in coupled mode.
 
+    marker_spacing is the target arc length in cells. marker_phase shifts the
+    first marker by a fraction of one arc interval.
+
     step and rollout advance the same state. Actions are transverse force
     (coupled, oscillator) or velocity held over a step (prescribed).
     """
@@ -37,6 +40,9 @@ class Solver:
         reynolds=40.0,
         inlet=False,
         iters=6,
+        marker_spacing=1.5,
+        marker_phase=0.0,
+        advection="advective",
         dt=0.5,
         mass=None,
         damping=0.0,
@@ -65,6 +71,14 @@ class Solver:
             )
         if type(inlet) is not bool:
             raise ValueError("inlet must be boolean")
+        if not 0.75 <= marker_spacing <= 1.5:
+            raise ValueError("Marker spacing must be in [0.75, 1.5] grid cells")
+        if advection not in ("advective", "conservative"):
+            raise ValueError("Unknown advection scheme")
+        if not 0 <= marker_phase < 1:
+            raise ValueError("Marker phase must be a fraction in [0, 1)")
+        self.marker_phase = float(marker_phase)
+        self.advection = advection
         self.inlet = inlet
         self.device = resolve(device)
         self.mode, self.n, self.iters = mode, n, iters if mode != "fluid" else 0
@@ -98,8 +112,10 @@ class Solver:
         with self._scope():
             if mode != "oscillator":
                 self.project = (OutletProjection if inlet else Projection)(n, self.xp)
-                self.count = round(np.pi * self.diameter / 1.5)
-                theta = np.arange(self.count) * 2 * np.pi / self.count
+                self.count = round(np.pi * self.diameter / marker_spacing)
+                theta = (
+                    (np.arange(self.count) + self.marker_phase) * 2 * np.pi / self.count
+                )
                 points = n / 2 + self.diameter / 2 * np.stack(
                     [np.cos(theta), np.sin(theta)], axis=1
                 )
@@ -191,7 +207,13 @@ class Solver:
             wp.launch(
                 K.predict,
                 pred.shape,
-                inputs=[self.u, self.nu, self.dt, int(self.inlet)],
+                inputs=[
+                    self.u,
+                    self.nu,
+                    self.dt,
+                    int(self.inlet),
+                    int(self.advection == "conservative"),
+                ],
                 outputs=[pred],
             )
             u = self.project(pred, tape)

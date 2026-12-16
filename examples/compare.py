@@ -9,7 +9,7 @@ from pathlib import Path
 import numpy as np
 
 
-def compare(device, n, steps, interval, repeats):
+def compare(device, n, steps, interval, repeats, advection="advective"):
     script = Path(__file__).with_name("profile_rollout.py")
     result = {}
     for variant in ("forward", "full", "segmented"):
@@ -17,6 +17,8 @@ def compare(device, n, steps, interval, repeats):
             sys.executable,
             str(script),
             variant,
+            "--advection",
+            advection,
             "--device",
             device,
             "--n",
@@ -47,6 +49,9 @@ def compare(device, n, steps, interval, repeats):
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument(
+        "--advection", choices=["advective", "conservative"], default="advective"
+    )
     p.add_argument("--device", default="auto")
     for k, v in dict(n=96, steps=128, interval=8, repeats=5).items():
         p.add_argument("--" + k, type=int, default=v)

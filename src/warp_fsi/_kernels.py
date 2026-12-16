@@ -9,7 +9,7 @@ Vector = wp.array(dtype=real)
 
 
 @wp.kernel
-def predict(u: Field, nu: real, dt: real, inlet: int, out: Field):
+def predict(u: Field, nu: real, dt: real, inlet: int, conservative: int, out: Field):
     k, i, j = wp.tid()
     n = u.shape[1]
     ip, im = (i + 1) % n, (i + n - 1) % n
@@ -27,6 +27,28 @@ def predict(u: Field, nu: real, dt: real, inlet: int, out: Field):
         if i == n - 1:
             right = real(q)
             ip = i
+    if conservative == 1:
+        # Shared face fluxes on the staggered momentum control volumes.
+        # Recover the implicit outlet normal velocity by continuity.
+        top, bottom = u[k, i, jp], u[k, i, jm]
+        if k == 0:
+            if inlet == 1 and i == n - 1:
+                right = q + uy - u[1, i, jp]
+            fx = (q + right) * (q + right) - (left + q) * (left + q)
+            fy = (q + top) * (u[1, im, jp] + u[1, i, jp]) - (bottom + q) * (
+                u[1, im, j] + uy
+            )
+        else:
+            east = ux + u[0, i, jm]
+            if inlet == 1 and i == n - 1:
+                east = east + bottom - top
+            else:
+                east = u[0, ip, j] + u[0, ip, jm]
+            fx = (q + right) * east - (left + q) * (ux + u[0, i, jm])
+            fy = (q + top) * (q + top) - (bottom + q) * (bottom + q)
+        lap_f = right + left + top + bottom - real(4.0) * q
+        out[k, i, j] = q + dt * (nu * lap_f - real(0.25) * (fx + fy))
+        return
     if k == 0:
         uy = real(0.25) * (uy + u[1, im, j] + u[1, i, jp] + u[1, im, jp])
     else:

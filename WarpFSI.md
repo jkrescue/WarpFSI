@@ -1,6 +1,6 @@
 # WarpFSI｜面向 HydroGym 的可微流固耦合与涡激振动控制
 
-香港理工大学合作项目预研 · 2026 年 12 月 · WarpFSI 0.4.0
+香港理工大学合作项目预研 · 2026 年 12 月 · WarpFSI 0.5.0
 
 ## 验证范围
 
@@ -312,4 +312,66 @@ python examples/compare.py --device cuda:0 --n 64 --steps 256 --interval 16
 python examples/wake.py --device cuda:0 --n 768 --diameter 32 --periods 55
 python examples/wake.py --device cuda:0 --n 512 --diameter 16 --periods 55
 python examples/wake.py --device cuda:0 --n 640 --diameter 16 --periods 55
+```
+
+## 动量守恒与标记点敏感性 · 0.5.0
+
+`Solver(advection="conservative")` 在交错网格上用相邻控制体共用的面通量计算动量输运。出口法向速度由最后一列的离散连续性方程恢复。保留原有 `advective` 默认值，便于复现实验。两种格式使用相同的投影、边界校正、结构推进和反传接口。
+
+### 离散验证
+
+Re=40、192²、D=12、4800 步，守恒格式的圆柱反力为 0.103539。两组控制体的动量收支与反力相差不到 5×10⁻¹⁵。该结果验证了离散方程与载荷统计的一致性。周期域单独验证了无黏对流算子的动量及动能性质，显式时间推进仍有时间离散误差。[控制体数据](results/v05/loads.json)
+
+Taylor–Green 涡速度相对误差依次为 1.394×10⁻⁴、3.487×10⁻⁵、8.720×10⁻⁶，对应 32²、64²、128²。48²、128 步闭环试验中，分段反传和 HydroGym 中心差分给出的增益导数分别为 0.037111629730 和 0.037111629727。[解析解对照](results/v05/vortex.json) · [闭环数据](results/v05/feedback.json)
+
+### 回流长度
+
+Re=40，288²、D=12、域宽 24D，终止于 tU/D=50。默认时间步 1，每步 6 次边界校正。回流长度以圆柱后缘为起点，中心线速度取对称两排面速度的均值，在相邻面之间线性插值求零点。[Water 表 1](https://www.mdpi.com/2073-4441/12/2/543) 作者报告 2.25D，表中其他数值研究为 2.18D 至 2.55D。文献间差异不能直接用作验收容差。
+
+| 相对基准的改动 | 标记点数 | 阻力系数 | 回流长度 / D | 滑移 |
+|---|---:|---:|---:|---:|
+| 基准 | 25 | 1.67811 | 2.65509 | 0.403% |
+| 时间步减半 | 25 | 1.67679 | 2.67527 | 0.233% |
+| 校正 12 次 | 25 | 1.67620 | 2.67341 | 0.194% |
+| 间距 1.25 | 30 | 1.66221 | 2.46453 | 0.548% |
+| 间距 1.25，起点平移半个间距 | 30 | 1.66172 | 2.57762 | 0.591% |
+| 间距 1.0 | 38 | 1.67514 | 2.64683 | 0.528% |
+| 守恒格式 | 25 | 1.65730 | 2.58402 | 0.400% |
+
+`marker_spacing` 以网格宽度为单位，实际点数取圆周长除以目标间距后取最近整数。`marker_phase` 是起始点偏移占一个间距的比例。30 点的两组结果相差 0.113D，超过基准切换到守恒格式产生的变化。加密标记点、减小时间步和降低边界滑移均不能保证回流长度单调收敛。粗网格上需要同时报告圆周采样位置和网格分辨率。
+
+384²、D=16、tU/D=55 时，原格式与守恒格式的阻力系数分别为 1.64527 和 1.63282，回流长度为 2.49497D 和 2.45289D。守恒格式相对表 1 的两项偏差为 +4.00% 和 +9.02%。768² 历史结果使用原格式，两组直径分辨率不同。
+
+### 自由振动
+
+Re=100、约化速度 6、质量比 2、零阻尼。192²、D=12、时间步 0.8、每步校正 6 次。计算 14 个固有周期，统计后 7 个周期。
+
+| 对流格式 | 位移 RMS / D | 无量纲主频 | 峰值滑移 |
+|---|---:|---:|---:|
+| 原格式 | 0.34152 | 0.15688 | 0.930% |
+| 守恒格式 | 0.32634 | 0.15626 | 0.897% |
+
+位移 RMS 降低 4.45%，频率降低 0.40%。守恒格式统计窗内后半段与前半段的 RMS 比为 1.047，仍有振幅漂移。这组试验衡量格式敏感性，无法判定哪一组更接近真实响应。锁定区间与升力相位仍需独立参考数据。
+
+### 性能与复现
+
+GB10 双精度、96²、128 步。各模式独立进程，预热一次，记录五次同步计时的中位数。
+
+| 格式 | 仅正向 / s | 完整反传 / s | 分段反传 / s |
+|---|---:|---:|---:|
+| [原格式](results/v05/advective.json) | 0.2510 | 0.6067 | 0.8012 |
+| [守恒格式](results/v05/conservative.json) | 0.2537 | 0.6177 | 0.7966 |
+
+守恒格式完整反传耗时增加 1.8%。两种格式的完整与分段反传 Warp 内存池峰值分别为 720.6 和 47.7 MiB，不含外部工作区。守恒格式两种反传的梯度最大绝对差为 1.39×10⁻¹⁶。旧版默认配置的快照可继续载入。改变对流格式、标记点数或起始位置时需重新初始化。
+
+[原始时序](results/v05/traces.npz) 中 medium、rotated、dense、more、flux 分别对应 30 点、偏移 30 点、38 点、12 次校正及守恒格式。flux16 对应直径 16 格的守恒格式，free 对应自由振动。基准与时间步减半数据沿用 [coarse 和 half](results/validation/traces.npz)。时间步减半已复算并逐采样点比对。
+
+```bash
+python examples/review.py --discretization
+python examples/wake.py --device cuda:0 --n 288 --diameter 12 --periods 50 --spacing 1.25 --phase 0.5
+python examples/wake.py --device cuda:0 --n 384 --diameter 16 --periods 55 --advection conservative
+python examples/loads.py --device cuda:0 --advection conservative
+python examples/motion.py free --device cuda:0 --ur 6 --cycles 14 --advection conservative
+python examples/feedback.py --device cuda:0 --steps 128 --advection conservative
+python examples/compare.py --device cuda:0 --advection conservative
 ```

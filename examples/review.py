@@ -71,6 +71,29 @@ def summary(data):
     return out
 
 
+def discretization(data):
+    """Compare wake and free-motion traces at their matched end times."""
+    out = {}
+    for name in data:
+        rows = data[name]
+        if name == "free":
+            tail = rows[len(rows) // 2 :]
+            y = tail["y"]
+            a, b = np.array_split(y, 2)
+            out[name] = dict(
+                rms=float(np.sqrt(np.mean(y * y))),
+                frequency=frequency(tail["t"], y),
+                peak_slip=float(tail["slip"].max()),
+                window_rms_ratio=float(np.sqrt(np.mean(b * b) / np.mean(a * a))),
+            )
+        else:
+            out[name] = {
+                key: float(rows[key][-1])
+                for key in ("t", "cd", "recirculation", "slip")
+            }
+    return out
+
+
 def plot(data, path):
     import matplotlib.pyplot as plt
 
@@ -105,7 +128,16 @@ def plot(data, path):
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--plot", type=Path)
+    p.add_argument("--discretization", action="store_true")
     a = p.parse_args()
+    if a.discretization:
+        if a.plot:
+            p.error("--plot requires the original validation traces")
+        with np.load(
+            Path(__file__).resolve().parents[1] / "results/v05/traces.npz"
+        ) as data:
+            print(json.dumps(discretization(data), indent=2, allow_nan=False))
+        raise SystemExit
     with np.load(
         Path(__file__).resolve().parents[1] / "results/validation/traces.npz"
     ) as data:

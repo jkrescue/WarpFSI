@@ -10,23 +10,32 @@ import warp as wp
 
 
 def signature(s):
-    return json.dumps(
-        [
-            1,
-            s.mode,
-            s.n,
-            s.iters,
-            s.diameter,
-            s.reynolds,
-            s.inlet,
-            float(s.dt),
-            float(s.mass),
-            float(s.c),
-            float(s.k),
-            s.initial.tolist(),
-        ],
-        allow_nan=False,
-    )
+    # Keep the 0.4 signature for its original discretization.
+    options = {}
+    if s.mode != "oscillator" and s.advection != "advective":
+        options["advection"] = s.advection
+    if s.mode in ("fixed", "coupled", "prescribed"):
+        if s.count != round(np.pi * s.diameter / 1.5):
+            options["markers"] = s.count
+        if s.marker_phase:
+            options["phase"] = s.marker_phase
+    fields = [
+        1,
+        s.mode,
+        s.n,
+        s.iters,
+        s.diameter,
+        s.reynolds,
+        s.inlet,
+        float(s.dt),
+        float(s.mass),
+        float(s.c),
+        float(s.k),
+        s.initial.tolist(),
+    ]
+    if options:
+        fields.append(options)
+    return json.dumps(fields, allow_nan=False)
 
 
 def save(s, path):
