@@ -29,8 +29,8 @@ def mismatch(
         wp.atomic_add(loss, 0, d * d)
 
 
-def identify(device="cuda:0", backend="warp", iterations=14, interval=None, fit_inlet=False):
-    """Fit positive parameters in log coordinates with backtracking."""
+def identify(device="cuda:0", backend="warp", iterations=14, interval=None, fit_inlet=False, *, noise=0.0, seed=0):
+    """Fit positive parameters. Noise is a fraction of each observed array RMS."""
     n, radius, dt, steps = 32, 4.0, 0.5, 24
     count = round(2 * np.pi * radius / 0.75)
     angle = np.arange(count) * (2 * np.pi / count)
@@ -115,6 +115,15 @@ def identify(device="cuda:0", backend="warp", iterations=14, interval=None, fit_
         size = 3 if fit_inlet else 2
         truth = [1.0, 0.02, 0.1][:size]
         target = evaluate(np.log(truth))
+        if not np.isfinite(noise) or noise < 0:
+            raise ValueError("Expected a finite nonnegative noise fraction")
+        if noise:
+            rng = np.random.default_rng(seed)
+            for array in target:
+                data = array.numpy().copy()
+                observed = data[:, 0] if array is target[1] else data
+                observed += noise * np.sqrt(np.mean(observed**2)) * rng.standard_normal(observed.shape)
+                array.assign(data)
         fit = minimize(
             evaluate,
             target,

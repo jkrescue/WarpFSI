@@ -8,6 +8,7 @@ import numpy as np
 
 import warp as wp
 import warp.ibm
+from warp.examples.ibm import example_cylinder, example_tandem
 from warp.examples.ibm.example_damping import simulate
 from warp.examples.ibm.example_shape import evaluate
 from warp.tests.unittest_utils import add_function_test, get_test_devices
@@ -214,7 +215,47 @@ def test_disk_control(test, device):
     test.assertLess(simulate(plan, -0.1 * grad).cost, response.cost)
 
 
+def test_cylinder_wake(test, device):
+    if wp.get_device(device).is_cuda and importlib.util.find_spec("cupy") is None:
+        test.skipTest("CuPy required for the CUDA FFT")
+    for ur in (None, 6.0):
+        history, velocity, markers, pressure = example_cylinder.simulate(
+            device, diameter=8, duration=0.2, reduced_velocity=ur
+        )
+        test.assertEqual(history.shape, (6, 4))
+        np.testing.assert_allclose(history[0], np.arange(1, 5) * 0.05)
+        np.testing.assert_allclose(np.linalg.norm(markers - [32, 64], axis=1), 4)
+        u, v = velocity
+        divergence = np.diff(u, axis=0) + (np.roll(v, -1, axis=1) - v)[:-1]
+        test.assertLess(np.abs(divergence).max(), 1e-10)
+        test.assertTrue(np.isfinite(history[[2, 3, 4, 5]]).all())
+        if ur is None:
+            test.assertTrue(np.isfinite(pressure).all())
+            test.assertGreater(history[1].mean(), 0)
+            np.testing.assert_array_equal(history[3], 0)
+        else:
+            test.assertIsNone(pressure)
+            test.assertTrue(np.isnan(history[1]).all())
+            test.assertGreater(np.abs(history[3]).max(), 0)
+
+
 class TestIBM(unittest.TestCase):
+    def test_frequency(self):
+        t = np.arange(0, 60, 0.05)
+        self.assertAlmostEqual(example_cylinder.peak_frequency(t, 3 + np.sin(t * np.pi / 3)), 1 / 6)
+        with self.assertRaises(ValueError):
+            example_cylinder.peak_frequency(t, np.ones_like(t))
+        with self.assertRaises(ValueError):
+            example_cylinder.peak_frequency(t[::-1], t)
+
+    def test_foil_phase(self):
+        for lag in (0, np.pi / 2):
+            shift = lag * example_tandem.PERIOD / (2 * np.pi)
+            front = example_tandem.motion(100, 0)
+            rear = example_tandem.motion(100 + shift, 1, lag)
+            np.testing.assert_allclose(rear[:, 1:], front[:, 1:], atol=1e-12)
+            self.assertAlmostEqual(rear[0, 0] - front[0, 0], 2.5 * example_tandem.CHORD)
+
     def test_grid(self):
         with self.assertRaises(ValueError):
             wp.ibm.make_grid_2d(spacing=(1.0, 0.0))
@@ -223,6 +264,7 @@ class TestIBM(unittest.TestCase):
 
 
 devices = get_test_devices()
+add_function_test(TestIBM, "test_cylinder_wake", test_cylinder_wake, devices=devices)
 add_function_test(TestIBM, "test_disk_control", test_disk_control, devices=devices)
 add_function_test(TestIBM, "test_projection_buffers", test_projection_buffers, devices=devices)
 for backend in ("warp", "fft"):

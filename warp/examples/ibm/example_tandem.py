@@ -29,9 +29,9 @@ def foil():
     return CHORD * np.column_stack([np.interp(s, arc, v) for v in (x - 0.25, y)])
 
 
-def motion(t, index):
+def motion(t, index, lag=np.pi / 2):
     frequency = 2 * np.pi / PERIOD
-    phase = frequency * t - index * np.pi / 2
+    phase = frequency * t - index * lag
     amplitude = 0.48 * CHORD
     pitch = np.deg2rad(38)
     pose = [
@@ -47,16 +47,19 @@ def motion(t, index):
     return np.array([pose, twist])
 
 
-def simulate(folder, device, cycles=8, *, verbose=True):
+def simulate(folder, device, cycles=8, *, verbose=True, bodies=2, lag=np.pi / 2):
     """Advance with unit time steps and save the last period only."""
-    print("step rms_slip/U interior_max_div max_component")
+    if bodies not in (1, 2) or cycles < 1 or not np.isfinite(lag):
+        raise ValueError("Use one or two foils, positive cycles and finite phase lag")
+    if verbose:
+        print("step rms_slip/U interior_max_div max_component")
     with wp.ScopedDevice(device):
         project = wp.ibm.PressureProjector(N, inlet=True, backend="fft")
         grid = wp.ibm.make_grid_2d()
         local = wp.array(foil(), dtype=wp.float64)
         m = len(local)
         state = wp.empty(2, dtype=wp.vec3d)
-        points = wp.empty((2 * m, 2), dtype=wp.float64)
+        points = wp.empty((bodies * m, 2), dtype=wp.float64)
         target, sampled, impulse = (wp.empty_like(points) for _ in range(3))
         gain = wp.array([1.25], dtype=wp.float64)
         valid = wp.empty(points.shape, dtype=wp.int32)
@@ -71,8 +74,8 @@ def simulate(folder, device, cycles=8, *, verbose=True):
             wp.launch(wp.ibm.gather_mac2d, points.shape, [u, points, grid], [sampled])
 
         for step in range(1, cycles * PERIOD + 1):
-            for i in range(2):
-                state.assign(motion(step, i))
+            for i in range(bodies):
+                state.assign(motion(step, i, lag))
                 section = slice(i * m, (i + 1) * m)
                 wp.launch(
                     wp.ibm.transform_rigid_markers,
@@ -82,9 +85,14 @@ def simulate(folder, device, cycles=8, *, verbose=True):
                 )
             wp.launch(wp.ibm.predict_velocity, u.shape, [u, SPEED * CHORD / RE, 1.0, 1, 0], [tmp])
             project(tmp, u, rhs=rhs, phi=phi)
+            record = step % (PERIOD // FRAMES) == 0
+            if record:
+                reaction = np.zeros((bodies, 2))
             for _ in range(4):
                 gather()
                 wp.launch(wp.ibm.compute_direct_forcing, points.shape, [sampled, target, gain], [impulse])
+                if record:
+                    reaction -= impulse.numpy().reshape(bodies, m, 2).sum(axis=1)
                 delta.zero_()
                 wp.launch(
                     wp.ibm.scatter_add_mac2d,
@@ -94,7 +102,7 @@ def simulate(folder, device, cycles=8, *, verbose=True):
                 )
                 wp.launch(wp.ibm.add_velocity_increment, u.shape, [u, delta], [tmp])
                 project(tmp, u, rhs=rhs, phi=phi)
-            if step % (PERIOD // FRAMES) == 0:
+            if record:
                 gather()
                 field = u.numpy()
                 slip = np.sqrt(np.mean(np.sum((sampled.numpy() - target.numpy()) ** 2, axis=1))) / SPEED
@@ -110,6 +118,7 @@ def simulate(folder, device, cycles=8, *, verbose=True):
                         u=field,
                         points=points.numpy(),
                         step=step,
+                        reaction=reaction,
                     )
 
 
