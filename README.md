@@ -15,9 +15,15 @@ This research version of [NVIDIA Warp](https://github.com/NVIDIA/warp/tree/40a88
 
 ## Build
 
-Build this checkout in a fresh environment. It installs as `warp-lang` and shares the `warp` import with upstream releases. The standard PyPI distribution does not include this research module.
+Install this research version of `warp-lang` in a fresh environment. Check the host architecture with `uname -m`.
 
-For Linux, install Git, [uv](https://docs.astral.sh/uv/), a C++ compiler, an NVIDIA GPU driver and the CUDA Toolkit. Make `nvcc` available on your path. The build downloads compiler dependencies.
+| Linux host | Installation |
+|---|---|
+| ARM64 (`aarch64`) with CUDA | [Tested GB10 wheel and checksum](https://github.com/jkrescue/WarpFSI/releases/tag/ibm-2026.12.1) or build below |
+| x86-64 (`x86_64`) with CUDA | Build below on the target host |
+| CPU only, either architecture | Build below with `uv run build_lib.py --no-cuda` and use `--device cpu` for the examples |
+
+The GPU build needs [uv](https://docs.astral.sh/uv/), a C++ compiler, an NVIDIA driver and `nvcc` on your path. Hardware validation covers ARM64. x86-64 remains untested.
 
 ```bash
 git clone https://github.com/jkrescue/WarpFSI.git
@@ -26,10 +32,8 @@ uv venv --python 3.12
 source .venv/bin/activate
 uv run build_lib.py
 uv pip install -e .
-python -c 'import warp as wp, warp.ibm; print(wp.get_device("cuda:0").name, wp.ibm.__name__)'
+python -m unittest warp.tests.test_ibm
 ```
-
-For a local Linux wheel, run `uv build --wheel -C--build-option=--manylinux=linux` after compiling. Build on the target architecture with a compatible system toolchain. The [research release](https://github.com/jkrescue/WarpFSI/releases/tag/ibm-2026.12.1) lists the tested environment.
 
 ## First boundary correction
 
