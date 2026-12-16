@@ -4,7 +4,9 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "warp-fsi"
-version = "0.5.0"
+version = "0.6.0"
+description = "Differentiable two-dimensional immersed-boundary flow and cylinder dynamics using NVIDIA Warp"
+readme = "README.md"
 requires-python = ">=3.11"
 dependencies = ["warp-lang>=1.14,<2", "numpy>=2,<3"]
 
@@ -16,7 +18,7 @@ test = ["pytest>=8", "ruff>=0.11"]
 hydrogym = ["hydrogym==1.0.2", "gymnasium>=1.2.3"]
 
 [project.scripts]
-warp-fsi = "warp_fsi.benchmark:main"
+warp-fsi = "warp_fsi.cli:main"
 
 [tool.pytest.ini_options]
 pythonpath = ["src", "."]

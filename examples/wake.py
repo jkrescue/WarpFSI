@@ -9,29 +9,6 @@ import warp as wp
 from warp_fsi import Solver
 
 
-def measure(s):
-    d = s.diameter
-    diag = s.diagnostics()
-    u = s.u.numpy()[0]
-    line = u[:, (s.n - 1) // 2 : s.n // 2 + 1].mean(axis=1)
-    start = (s.n + d) / 2
-    crossings = np.flatnonzero(
-        (line[:-1] < 0) & (line[1:] >= 0) & (np.arange(s.n - 1) >= start)
-    )
-    length = None
-    if len(crossings) == 1 and s.reynolds < 80:
-        k = crossings[0]
-        length = float((k - line[k] / (line[k + 1] - line[k]) - start) / d)
-    return dict(
-        t=s.state.time * 0.1 / d,
-        cd=diag["reaction_x"] / (0.005 * d),
-        cl=diag["reaction_y"] / (0.005 * d),
-        recirculation=length,
-        slip=diag["slip"],
-        div=diag["max_div"],
-    )
-
-
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument(
@@ -84,7 +61,7 @@ def main():
     stride = max(1, round(a.diameter / (0.1 * a.dt * a.samples)))
     for _ in range(a.periods * a.samples):
         s.rollout(np.zeros(stride))
-        print(json.dumps(measure(s), allow_nan=False), flush=True)
+        print(json.dumps(s.wake(), allow_nan=False), flush=True)
 
 
 if __name__ == "__main__":

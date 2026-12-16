@@ -106,7 +106,12 @@ class Solver:
             raise ValueError("Explicit diffusion stability limit exceeded")
         self.xp = np
         if self.device.is_cuda and mode != "oscillator":
-            import cupy
+            try:
+                import cupy
+            except ImportError as exc:
+                raise ImportError(
+                    "CUDA flow requires the cu12 or cu13 extra. Use device='cpu' for NumPy."
+                ) from exc
 
             self.xp = cupy
         with self._scope():
@@ -261,7 +266,7 @@ class Solver:
         if self.inlet and self.u is not None:
             self.project.outlet = outlet
 
-    def _advance_block(self, values, grad, feedback, seed=None):
+    def _advance_block(self, values, grad, feedback, seed=None, observer=None):
         a = wp.array(values, dtype=wp.float64, requires_grad=grad)
         cost = wp.zeros(1, dtype=wp.float64, requires_grad=grad)
         tape = wp.Tape() if grad else None
@@ -273,6 +278,8 @@ class Solver:
                     self._step(force, 0, tape)
                 else:
                     self._step(a, i, tape)
+                if observer is not None:
+                    observer(self.index)
                 if self.dynamic or self.mode == "prescribed":
                     wp.launch(K._objective, 1, inputs=[self.q, self.dt], outputs=[cost])
         if grad:
@@ -280,13 +287,15 @@ class Solver:
             tape.backward(loss=cost, grads=dict(zip(final, seed)) if seed else None)
         return float(cost.numpy()[0]), a.grad.numpy().copy() if grad else None
 
-    def _segmented(self, values, interval, feedback):
+    def _segmented(self, values, interval, feedback, observer):
         # Retain only block inputs. Rebuild one tape at a time in reverse order.
         frames = []
         total = 0.0
         for i in range(0, len(values), interval):
             frames.append((i, self.index, self.q, self.u))
-            total += self._advance_block(values[i : i + interval], False, feedback)[0]
+            total += self._advance_block(
+                values[i : i + interval], False, feedback, observer=observer
+            )[0]
         terminal = self._capture()
         deriv = np.empty_like(values)
         seed = None
@@ -304,10 +313,18 @@ class Solver:
         return total, deriv
 
     def rollout(
-        self, actions, *, gradient=False, checkpoint_interval=None, feedback=False
+        self,
+        actions,
+        *,
+        gradient=False,
+        checkpoint_interval=None,
+        feedback=False,
+        observer=None,
     ):
         """Advance direct inputs or per-step damping gains F=-tanh(gain*v).
         Gradients refer to the supplied sequence. Sum for a shared gain.
+        An optional read-only observer receives each forward step index once,
+        including when checkpointing. It must not change solver state.
         """
         if type(feedback) is not bool or (feedback and not self.dynamic):
             raise ValueError("Feedback requires a dynamic body")
@@ -329,7 +346,7 @@ class Solver:
             try:
                 if checkpoint_interval is not None:
                     integral, deriv = self._segmented(
-                        values, checkpoint_interval, feedback
+                        values, checkpoint_interval, feedback, observer
                     )
                 else:
                     # Gradient buffers belong to this window only.
@@ -337,7 +354,9 @@ class Solver:
                         self.q = wp.clone(self.q, requires_grad=False)
                         if self.u is not None:
                             self.u = wp.clone(self.u, requires_grad=False)
-                    integral, deriv = self._advance_block(values, gradient, feedback)
+                    integral, deriv = self._advance_block(
+                        values, gradient, feedback, observer=observer
+                    )
                 state = self.state
                 if (
                     not np.isfinite([state.y, state.velocity, integral]).all()
@@ -352,6 +371,11 @@ class Solver:
             except Exception:
                 self._restore(start)
                 raise
+
+    def reaction(self):
+        """Raw marker impulse per time step, without an interior-fluid correction."""
+        force = sum((f.numpy() for f in self.impulses), np.zeros(2)) / self.dt
+        return dict(reaction_x=float(force[0]), reaction_y=float(force[1]))
 
     def diagnostics(self):
         """slip uses the enforced markers; state_slip uses the updated geometry.
@@ -380,11 +404,31 @@ class Solver:
                     )
                 result.update(
                     slip=float(np.sqrt(np.mean(np.sum(slip**2, axis=1))) / 0.1),
-                    reaction_x=float(
-                        sum(f.numpy()[0] for f in self.impulses) / self.dt
-                    ),
-                    reaction_y=float(
-                        sum(f.numpy()[1] for f in self.impulses) / self.dt
-                    ),
+                    **self.reaction(),
                 )
             return result
+
+    def wake(self):
+        """Return fixed-cylinder load coefficients and wake length in diameters."""
+        if self.mode != "fixed" or not self.inlet:
+            raise ValueError("Wake metrics require a fixed cylinder with an inlet")
+        d = self.diameter
+        diag = self.diagnostics()
+        u = self.u.numpy()[0]
+        line = u[:, (self.n - 1) // 2 : self.n // 2 + 1].mean(axis=1)
+        start = (self.n + d) / 2
+        crossings = np.flatnonzero(
+            (line[:-1] < 0) & (line[1:] >= 0) & (np.arange(self.n - 1) >= start)
+        )
+        length = None
+        if len(crossings) == 1 and self.reynolds < 80:
+            k = crossings[0]
+            length = float((k - line[k] / (line[k + 1] - line[k]) - start) / d)
+        return dict(
+            t=self.state.time * 0.1 / d,
+            cd=diag["reaction_x"] / (0.005 * d),
+            cl=diag["reaction_y"] / (0.005 * d),
+            recirculation=length,
+            slip=diag["slip"],
+            div=diag["max_div"],
+        )

@@ -1,64 +1,70 @@
 # WarpFSI
 
-WarpFSI is a differentiable 2D fluid–structure interaction solver built with NVIDIA Warp.
-It uses an immersed boundary method to couple incompressible flow to a cylinder
-that can be fixed, follow prescribed motion, or oscillate transversely on a spring and damper.
-
-Use the same `Solver` on CPU or CUDA to simulate motion, compute control gradients,
-and replay feedback policies through HydroGym.
+WarpFSI solves two-dimensional incompressible flow around a cylinder using NVIDIA Warp and an immersed boundary method. The cylinder can be fixed, follow a prescribed motion, or move transversely on a spring and damper. The solver computes gradients of integrated squared displacement with respect to applied forces or feedback gains.
 
 ## Install
 
-Use Python 3.11 or later in a virtual environment. From the repository root,
-choose one command for your runtime.
+Use Python 3.11 or later. Collaborators with access to this private repository can download the wheel from [v0.6.0](https://github.com/jkrescue/WarpFSI/releases/tag/v0.6.0). Run these commands in the download directory on Linux.
 
-| Runtime | Command |
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install --timeout 120 ./warp_fsi-0.6.0-py3-none-any.whl
+warp-fsi check
+```
+
+For GPU flow, install the extra matching your CUDA runtime and driver. Choose one installation command below. HydroGym is optional.
+
+| Environment | Install from the same wheel |
 | --- | --- |
-| CPU | `python -m pip install -e '.[test,hydrogym]'` |
-| CUDA 12 | `python -m pip install -e '.[cu12,test,hydrogym]'` |
-| CUDA 13 | `python -m pip install -e '.[cu13,test,hydrogym]'` |
+| CUDA 12 | `python -m pip install './warp_fsi-0.6.0-py3-none-any.whl[cu12]'` |
+| CUDA 13 | `python -m pip install './warp_fsi-0.6.0-py3-none-any.whl[cu13]'` |
+| CUDA 13 with HydroGym | `python -m pip install './warp_fsi-0.6.0-py3-none-any.whl[cu13,hydrogym]'` |
 
-## Differentiate a feedback controller
+Use `warp-fsi check --device cuda:0` to verify the first visible GPU. The check compares the feedback cost with a reference and its gradient with a finite difference. The first run compiles Warp kernels.
 
-This example applies a bounded force `-tanh(gain * velocity)` for 64 steps.
-The cost is the time integral of squared transverse displacement.
-Summing the per-step gradients gives the derivative with respect to one shared gain.
+## Run a case
+
+```bash
+warp-fsi init feedback case.json
+warp-fsi run case.json --output runs/first
+warp-fsi run case.json --restart runs/first/state.npz --output runs/second
+```
+
+The CLI uses CPU by default. Add `--device cuda:0` to either run. Each run requires a new output directory. A restart continues the physical state for another window. The cost and gradient cover only that window.
+
+| Preset | What to inspect |
+| --- | --- |
+| `feedback` | 64 steps at gain 3. The first run gives cost 1.912045 and shared derivative −0.005998. |
+| `cylinder` | Fixed cylinder at Re 40. Check the final drag coefficient and wake length in `summary.json`. |
+| `free` | Spring-mounted cylinder at Re 100. Plot `y` against `time` in `history.csv`. |
+
+Edit the generated JSON to change `solver` settings, `steps`, or `sample_every`. Use one constant `actions` value or a list with one value per step. With `feedback` enabled the action is the gain in `-tanh(gain * velocity)`. Otherwise a coupled cylinder takes transverse force and a prescribed cylinder takes transverse velocity.
+
+Each run saves the input `case.json`, sampled `history.csv`, diagnostics in `summary.json`, and a restartable `state.npz` containing the final velocity field `u`. Gradient runs also save `gradient.npy` in input order. All quantities use lattice units with unit grid spacing and density. Reactions are raw immersed-boundary impulses per unit time.
+
+## Use Python
 
 ```python
 import numpy as np
-from warp_fsi import Solver
+from warp_fsi import Case, Solver
 
-solver = Solver(
-    device="cpu", mode="coupled", inlet=True, n=48, diameter=8,
-    reynolds=40, dt=0.5, stiffness=0.2, damping=0.05, initial=(0.25, 0.01),
-)
+case = Case.preset("feedback")
+solver = Solver(**case.solver, device="cpu")
 state, cost, grad = solver.rollout(
-    np.full(64, 3.0), feedback=True, gradient=True, checkpoint_interval=8,
+    np.full(case.steps, case.actions), feedback=True,
+    gradient=True, checkpoint_interval=8,
 )
 print(f"cost={cost:.6f}, dcost/dgain={grad.sum():.6f}")
 ```
 
-Expected output is `cost=1.912045, dcost/dgain=-0.005998`.
-Use `device="cuda:0"` for the first visible GPU. Each rollout advances the solver.
-Call `solver.reset()` before comparing gains from the same initial state.
+Use `Case.load("case.json").run("runs/python")` for the same files as the CLI.
+Use `solver.step(force)` for online control and `solver.reset()` before comparing policies from the same initial state. For HydroGym, pass the coupled configuration to `warp_fsi.hydro.make_env(**case.solver, device="cpu")`.
 
-## Verify results
+## Validation
 
-```bash
-python -m pytest -q --device cpu
-python examples/feedback.py --device cpu
-python examples/review.py --discretization
-```
+Run `warp-fsi benchmark --device cpu` for the periodic cylinder timing test. From a source checkout, install `python -m pip install -e '.[test,hydrogym]'` and run `python -m pytest -q --device cpu`. Add `--long-cases` to compare full fixed and free trajectories with archived results.
 
-The feedback example checks the gradient against a HydroGym finite difference.
-The review command summarizes archived cylinder simulations. For timing and memory
-measurements, run `python examples/compare.py --device cuda:0`.
+Validation covers CPU and NVIDIA GB10. Coarse-grid wake length depends on marker placement. The vibration lock-in range, lift phase, and other GPU models still require independent verification.
 
-## Validation scope
-
-Tests cover 2D flow, a single transverse degree of freedom, and control gradients
-on CPU and NVIDIA GB10. Wake length is sensitive to marker placement on coarse
-grids. The vortex-induced vibration lock-in range and lift phase still need
-independent validation.
-
-[Methods and validation report (Chinese)](WarpFSI.md) · [Examples](examples/) · [Benchmark data](results/)
+[Methods and validation (Chinese)](WarpFSI.md) · [Research examples](examples/) · [Benchmark data](results/)

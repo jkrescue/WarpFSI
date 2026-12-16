@@ -1,6 +1,6 @@
 # WarpFSI｜面向 HydroGym 的可微流固耦合与涡激振动控制
 
-香港理工大学合作项目预研 · 2026 年 12 月 · WarpFSI 0.5.0
+香港理工大学合作项目预研 · 2026 年 12 月 · WarpFSI 0.6.0
 
 ## 验证范围
 
@@ -375,3 +375,19 @@ python examples/motion.py free --device cuda:0 --ur 6 --cycles 14 --advection co
 python examples/feedback.py --device cuda:0 --steps 128 --advection conservative
 python examples/compare.py --device cuda:0 --advection conservative
 ```
+
+## 安装与运行 · 0.6.0
+
+[安装说明](README.md) 和 [版本文件](https://github.com/jkrescue/WarpFSI/releases/tag/v0.6.0)。安装 wheel 后可在任意工作目录使用 `warp-fsi` 或 `python -m warp_fsi`。命令行和 Python 的 `Case.run` 共用同一套 `Solver`。案例配置与设备选择分开，便于在不同设备复测同一份 JSON。
+
+| 预设 | 求解范围 | 复核指标 |
+|---|---|---|
+| feedback | 48²、Re=40、64 步、反馈增益 3 | 代价 1.912045，共享增益导数 −0.005998 |
+| cylinder | 192²、Re=40、4800 步、每 120 步采样 | 末态阻力系数 1.748715、回流长度 2.673049D |
+| free | 192²、Re=100、约化速度 6、12600 步、每 18 步采样 | 位移、速度、横向反力共 700 组采样 |
+
+`case.json` 中 `solver` 对应求解器构造参数。网格边长 `n` 为 16 至 768 的整数，直径 `diameter` 以网格宽度计，取值为 4 至 n/2。来流速度为 0.1，密度与网格间距为 1。耦合模式中的 `mass` 表示扣除排液质量后的结构质量。`sample_every` 控制输出采样间隔，`checkpoint_interval` 控制反向重算分段，二者均以物理步计。
+
+`history.csv` 保留格子单位。归一化时间为 0.1t/D，位移为 y/D，速度为 v/0.1。固定圆柱阻力系数为 reaction_x/(0.005D)。`state.npz` 保存终态，`u` 是形状为 (2,n,n) 的交错网格面速度。续算时 `steps` 表示新增步数，目标函数和梯度只覆盖新增窗口。已有输出目录拒绝覆盖。
+
+`warp-fsi check` 对比代价、导数及散度。源码测试增加 `--long-cases` 可逐点复核两组长时轨迹。复现原有数值结果不能替代独立物理验证，使用限制沿用前文。

@@ -36,7 +36,7 @@ def run(n=96, steps=30, iters=6, device="auto"):
     )
 
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--device", default="auto")
     parser.add_argument("--n", type=int, default=96)
@@ -44,7 +44,7 @@ def main():
     parser.add_argument("--iters", type=int, default=6)
     parser.add_argument("--repeat", type=int, default=5)
     parser.add_argument("--output", type=Path)
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     if args.output and args.output.exists():
         raise FileExistsError(args.output)
     if args.repeat < 1:

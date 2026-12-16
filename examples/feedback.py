@@ -6,27 +6,17 @@ import json
 import numpy as np
 import warp as wp
 
-from warp_fsi import Solver
+from warp_fsi import Case, Solver
 from warp_fsi.hydro import make_env
 
 
 def check(device, steps=64, truncate=(), advection="advective"):
     if steps < 1 or any(k < 1 or k > steps for k in truncate):
         raise ValueError("Require positive windows no longer than the trajectory")
-    cfg = dict(
-        device=device,
-        advection=advection,
-        n=48,
-        diameter=8,
-        mode="coupled",
-        inlet=True,
-        dt=0.5,
-        stiffness=0.2,
-        damping=0.05,
-        initial=(0.25, 0.01),
-    )
+    case = Case.preset("feedback")
+    cfg = dict(case.solver, device=device, advection=advection)
     s = Solver(**cfg)
-    gain = 3.0
+    gain = case.actions
     q, cost, g = s.rollout(
         np.full(steps, gain), gradient=True, checkpoint_interval=8, feedback=True
     )

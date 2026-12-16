@@ -5,6 +5,11 @@ from warp_fsi.device import resolve
 
 def pytest_addoption(parser):
     parser.addoption("--device", default="cpu")
+    parser.addoption(
+        "--long-cases",
+        action="store_true",
+        help="Run full cylinder and free-vibration reference cases",
+    )
 
 
 @pytest.fixture(scope="session")
