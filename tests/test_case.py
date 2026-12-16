@@ -24,6 +24,7 @@ def test_history_and_derivative(device, tmp_path, interval):
     model = Solver(device=device, **case.solver)
     state, cost, grad = model.rollout(np.full(11, 3.0), feedback=True, gradient=True)
     assert report["cost"] == pytest.approx(cost, abs=1e-12)
+    assert report["wall_slip"] == pytest.approx(model.wall_slip(), abs=1e-12)
     np.testing.assert_allclose(np.load(out / "gradient.npy"), grad, atol=1e-12)
     assert series["y"][-1] == pytest.approx(state.y, abs=1e-12)
     assert series["reaction_x"][-1] == pytest.approx(

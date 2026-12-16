@@ -428,6 +428,57 @@ class Solver:
                 )
             return result
 
+    def wall_slip(self, samples=512):
+        """Sample the updated physical circle independently of the forcing points.
+
+        Return RMS slip components divided by the reference speed (0.1).
+        This host diagnostic does not modify state or participate in the tape.
+        """
+        if self.mode not in ("fixed", "prescribed", "coupled"):
+            raise ValueError("Wall slip requires a cylinder")
+        if type(samples) is not int or samples < 4:
+            raise ValueError("Expected at least four wall samples")
+        with wp.ScopedDevice(self.device):
+            angle = np.arange(samples) * (2 * np.pi / samples)
+            normal = np.column_stack((np.cos(angle), np.sin(angle)))
+            state = self.state
+            points = self.n / 2 + (self.diameter / 2) * normal
+            points[:, 1] += state.y
+            target = np.zeros_like(normal)
+            target[:, 1] = state.velocity
+            gather = (
+                ibm.gather_cubic_mac2d
+                if self.interpolation == "cubic"
+                else ibm.gather_mac2d
+            )
+            velocity = wp.empty(normal.shape, dtype=wp.float64)
+            slip = wp.empty_like(velocity)
+            wp.launch(
+                gather,
+                normal.shape,
+                inputs=[self.u, wp.array(points, dtype=wp.float64), ibm.grid2d()],
+                outputs=[velocity],
+                record_tape=False,
+            )
+            wp.launch(
+                ibm.slip_components,
+                samples,
+                inputs=[
+                    velocity,
+                    wp.array(target, dtype=wp.float64),
+                    wp.array(normal, dtype=wp.float64),
+                ],
+                outputs=[slip],
+                record_tape=False,
+            )
+            a, b = np.sqrt(np.mean(np.square(slip.numpy()), axis=0)) / 0.1
+            return dict(
+                samples=samples,
+                normal=float(a),
+                tangential=float(b),
+                total=float(np.hypot(a, b)),
+            )
+
     def wake(self):
         """Return fixed-cylinder load coefficients and wake length in diameters."""
         if self.mode != "fixed" or not self.inlet:

@@ -4,13 +4,13 @@ Add immersed boundaries, MAC flow and transverse structural dynamics to an exist
 
 ## Install
 
-Download the wheel from [v0.9.0](https://github.com/jkrescue/WarpFSI/releases/tag/v0.9.0) with repository access. In a Python 3.11+ environment run
+Download the wheel from [v0.9.1](https://github.com/jkrescue/WarpFSI/releases/tag/v0.9.1) with repository access. In a Python 3.11+ environment run
 
 ```bash
-python -m pip install --timeout 120 ./warp_fsi-0.9.0-py3-none-any.whl
+python -m pip install --timeout 120 ./warp_fsi-0.9.1-py3-none-any.whl
 ```
 
-All Warp kernels run on CPU or CUDA. The bundled FFT projector uses NumPy on CPU and needs CuPy on CUDA. For that workflow install the wheel with `[cu12]` or `[cu13]` matching your runtime, for example `python -m pip install './warp_fsi-0.9.0-py3-none-any.whl[cu13,hydrogym]'` for CUDA 13 and HydroGym.
+All Warp kernels run on CPU or CUDA. The bundled FFT projector uses NumPy on CPU and needs CuPy on CUDA. For that workflow install the wheel with `[cu12]` or `[cu13]` matching your runtime, for example `python -m pip install './warp_fsi-0.9.1-py3-none-any.whl[cu13,hydrogym]'` for CUDA 13 and HydroGym.
 
 ## Use Warp directly
 
@@ -81,6 +81,8 @@ Use distinct contiguous FP64 buffers on one device. Velocities have shape `(2,n,
 - Launch `ibm.rigid_markers` with one thread per local offset. Pass single-element `wp.vec3d` arrays for pose (x, y, angle in radians) and velocity (vx, vy, angular speed). Use the resulting unwrapped positions and targets with either transfer pair. Accumulate the opposite impulse and moment in a zeroed three-element FP64 array with `ibm.rigid_reaction`.
 - [Moving boundary and gradient tests](tests/test_cubic.py) cover all six pose and velocity components. Run `python examples/refinement.py --device cuda:0` with CuPy to compare interpolation errors, cylinder slip and pressure backends.
 
+Use `wp.launch(ibm.slip_components, count, inputs=[sampled, target, normals], outputs=[slip])` for signed normal and tangential velocity errors. Pass unit normals and FP64 arrays of shape `(count, 2)`.
+
 ## Reference simulations
 
 ```bash
@@ -91,6 +93,8 @@ warp-fsi run case.json --restart runs/first/state.npz --output runs/second
 ```
 
 Set `"interpolation": "cubic"` inside the JSON `solver` object to opt in. The default is linear. Choose `cylinder`, `free` or `feedback` to generate an editable case. Each run saves its inputs, history, diagnostics, restart state and optional gradients. Use a fresh output directory. Restarted gradients cover the new window only.
+
+Cylinder runs report `wall_slip` in `summary.json`. It samples 512 points on the updated physical circle independently of the forcing markers. Compare it with `diagnostics.slip` before choosing a marker spacing. [Wall study](results/wall.json)
 
 ## Validation
 

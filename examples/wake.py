@@ -28,6 +28,18 @@ def main():
     p.add_argument("--interpolation", choices=["linear", "cubic"], default="linear")
     p.add_argument("--spacing", type=float, default=1.5)
     p.add_argument("--phase", type=float, default=0.0)
+    p.add_argument(
+        "--wall-samples",
+        type=int,
+        default=0,
+        help="Sample slip on the physical circle at the final time",
+    )
+    p.add_argument(
+        "--inset",
+        type=float,
+        default=0.0,
+        help="Diagnostic inward offset in grid cells, with unchanged nominal diameter",
+    )
     a = p.parse_args()
     if a.n % 2:
         p.error("Use even n to sample the two faces around the centreline")
@@ -55,7 +67,15 @@ def trace(
     re=40.0,
     samples=1,
     periods=40,
+    wall_samples=0,
+    inset=0.0,
 ):
+    if not 0 <= inset <= 0.5 or (inset and not wall_samples):
+        raise ValueError(
+            "Inset requires independent wall probes and must lie in [0, 0.5]"
+        )
+    if wall_samples and (type(wall_samples) is not int or wall_samples < 4):
+        raise ValueError("Expected at least four wall samples")
     s = Solver(
         device=device,
         n=n,
@@ -69,6 +89,12 @@ def trace(
         marker_phase=phase,
         reynolds=re,
     )
+    if inset:
+        # Isolated sensitivity test. Keep marker count, quadrature, Re and
+        # measurement radius fixed. Never save this modified state for restart.
+        s.markers.assign(
+            n / 2 + (s.markers.numpy() - n / 2) * (1 - 2 * inset / diameter)
+        )
     if re >= 80:
         # Small, localized wake perturbation to break discrete mirror symmetry.
         i, j = np.indices((n, n))
@@ -79,9 +105,12 @@ def trace(
         )
         s.reset(field=field)
     stride = max(1, round(diameter / (0.1 * dt * samples)))
-    for _ in range(periods * samples):
+    for step in range(1, periods * samples + 1):
         s.rollout(np.zeros(stride))
-        yield s.wake()
+        row = s.wake()
+        if wall_samples and step == periods * samples:
+            row["wall_slip"] = s.wall_slip(wall_samples)
+        yield row
 
 
 if __name__ == "__main__":

@@ -23,6 +23,7 @@ __all__ = [
     "transverse_correction_cubic",
     "rigid_markers",
     "rigid_reaction",
+    "slip_components",
     "mac_index",
     "valid_stencil",
     "sample_linear_periodic_y",
@@ -315,3 +316,18 @@ def rigid_reaction(
     wp.atomic_add(reaction, 0, fx)
     wp.atomic_add(reaction, 1, fy)
     wp.atomic_add(reaction, 2, x * fy - y * fx)
+
+
+@wp.kernel
+def slip_components(sampled: _Points, target: _Points, normals: _Points, out: _Points):
+    """Launch count. Resolve fluid minus wall velocity along n and (-ny, nx).
+
+    Supply unit normals at the sampling points. The signed components have
+    velocity units and may enter a loss directly.
+    """
+    m = wp.tid()
+    x = sampled[m, 0] - target[m, 0]
+    y = sampled[m, 1] - target[m, 1]
+    nx, ny = normals[m, 0], normals[m, 1]
+    out[m, 0] = nx * x + ny * y
+    out[m, 1] = nx * y - ny * x

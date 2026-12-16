@@ -188,6 +188,8 @@ class Case:
                 cost=cost,
                 diagnostics=model.diagnostics(),
             )
+            if model.mode in ("fixed", "coupled", "prescribed"):
+                report["wall_slip"] = model.wall_slip()
             if model.mode == "fixed" and model.inlet:
                 report["wake"] = model.wake()
             if g is not None:
