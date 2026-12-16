@@ -4,17 +4,26 @@ import warp as wp
 
 from ._projection import Projector
 
-__all__ = ["predict", "add", "divergence", "correct", "outlet_velocity", "Projector"]
+__all__ = [
+    "predict",
+    "predict_viscosity",
+    "add",
+    "divergence",
+    "correct",
+    "outlet_velocity",
+    "Projector",
+]
 
 real = wp.float64
 Field = wp.array3d(dtype=real)
 Scalar = wp.array2d(dtype=real)
 
 
-@wp.kernel
-def predict(u: Field, nu: real, dt: real, inlet: int, conservative: int, out: Field):
+@wp.func
+def _predict(
+    u: Field, nu: real, dt: real, inlet: int, conservative: int, k: int, i: int, j: int
+):
     """Explicit momentum update on a unit MAC grid. Inlet speed is 0.1."""
-    k, i, j = wp.tid()
     nx, n = u.shape[1], u.shape[2]
     ip, im = (i + 1) % nx, (i + nx - 1) % nx
     jp, jm = (j + 1) % n, (j + n - 1) % n
@@ -24,8 +33,7 @@ def predict(u: Field, nu: real, dt: real, inlet: int, conservative: int, out: Fi
     if inlet == 1:
         # Fixed inlet u, antisymmetric v ghost and zero-gradient predictor at exit.
         if i == 0 and k == 0:
-            out[k, i, j] = real(1.0) / real(10.0)
-            return
+            return real(1.0) / real(10.0)
         if i == 0:
             left = -q
         if i == nx - 1:
@@ -51,15 +59,34 @@ def predict(u: Field, nu: real, dt: real, inlet: int, conservative: int, out: Fi
             fx = (q + right) * east - (left + q) * (ux + u[0, i, jm])
             fy = (q + top) * (q + top) - (bottom + q) * (bottom + q)
         lap_f = right + left + top + bottom - real(4.0) * q
-        out[k, i, j] = q + dt * (nu * lap_f - real(0.25) * (fx + fy))
-        return
+        return q + dt * (nu * lap_f - real(0.25) * (fx + fy))
     if k == 0:
         uy = real(0.25) * (uy + u[1, im, j] + u[1, i, jp] + u[1, im, jp])
     else:
         ux = real(0.25) * (ux + u[0, ip, j] + u[0, i, jm] + u[0, ip, jm])
     lap = right + left + u[k, i, jp] + u[k, i, jm] - real(4.0) * q
     adv = ux * (right - left) + uy * (u[k, i, jp] - u[k, i, jm])
-    out[k, i, j] = q + dt * (nu * lap - real(0.5) * adv)
+    return q + dt * (nu * lap - real(0.5) * adv)
+
+
+@wp.kernel
+def predict(u: Field, nu: real, dt: real, inlet: int, conservative: int, out: Field):
+    k, i, j = wp.tid()
+    out[k, i, j] = _predict(u, nu, dt, inlet, conservative, k, i, j)
+
+
+@wp.kernel
+def predict_viscosity(
+    u: Field,
+    nu: wp.array(dtype=real),
+    dt: real,
+    inlet: int,
+    conservative: int,
+    out: Field,
+):
+    """Same MAC step with a differentiable uniform viscosity in nu[0]."""
+    k, i, j = wp.tid()
+    out[k, i, j] = _predict(u, nu[0], dt, inlet, conservative, k, i, j)
 
 
 @wp.kernel

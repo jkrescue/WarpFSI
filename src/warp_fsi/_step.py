@@ -1,0 +1,111 @@
+"""Optional composition of native Warp operators. No persistent solver state."""
+
+import math
+
+import warp as wp
+
+from . import flow, ibm, structure
+
+
+def coupled_step(
+    plan,
+    u,
+    q,
+    markers,
+    forces,
+    index,
+    material,
+    nu,
+    gain,
+    dt,
+    *,
+    tape=None,
+    iters=6,
+    cubic=True,
+    conservative=True,
+):
+    """Advance a circular body and return fresh (velocity, body) Warp arrays.
+
+    q has one (y), two (x,y) or three (x,y,angle) vec2d rows of position
+    and rate. Use FP64 force rows in that order. material holds [m,c,k]
+    and optionally [I,angular_damping,torsion]. Pass a positive viscosity
+    and a gain from structure.coupling_gain as one-element arrays. On a
+    recording tape, pass that tape explicitly. Values remain on device.
+    """
+    n = plan.n
+    dim = q.shape[0]
+    if (
+        dim not in (1, 2, 3)
+        or type(iters) is not int
+        or iters < 1
+        or not math.isfinite(dt)
+        or dt <= 0
+    ):
+        raise ValueError(
+            "Expected 1–3 coordinates, positive dt and at least one correction"
+        )
+    if (
+        type(index) is not int
+        or not 0 <= index < forces.shape[0]
+        or not markers.shape[0]
+    ):
+        raise ValueError("Invalid force index or empty marker set")
+    if q.dtype != wp.vec2d or q.shape != (dim,) or q.device != plan.device:
+        raise ValueError("Expected one vec2d per coordinate on the plan device")
+    for a, shape in (
+        (u, (2, n, n)),
+        (markers, (markers.shape[0], 2)),
+        (forces, (forces.shape[0], dim)),
+        (material, (6 if dim == 3 else 3,)),
+        (nu, (1,)),
+        (gain, (1,)),
+    ):
+        if a.device != plan.device or a.shape != shape or a.dtype != wp.float64:
+            raise ValueError(f"Expected {shape} on {plan.device} with FP64 entries")
+    grad = tape is not None
+
+    def project(field):
+        rhs = wp.empty((n, n), dtype=wp.float64, requires_grad=grad)
+        out = wp.empty_like(field, requires_grad=grad)
+        plan(field, out, rhs=rhs, phi=wp.empty_like(rhs), tape=tape)
+        return out
+
+    with wp.ScopedDevice(plan.device):
+        body = wp.empty_like(q, requires_grad=grad)
+        pred = wp.empty_like(u, requires_grad=grad)
+        wp.launch(
+            structure.advance_material,
+            dim,
+            inputs=[q, forces, index, material, dt],
+            outputs=[body],
+        )
+        wp.launch(
+            flow.predict_viscosity,
+            u.shape,
+            inputs=[u, nu, dt, int(plan.inlet), int(conservative)],
+            outputs=[pred],
+        )
+        fluid = project(pred)
+        kernel = ibm.coupled_correction_cubic if cubic else ibm.coupled_correction
+        for _ in range(iters):
+            delta = wp.zeros_like(u, requires_grad=grad)
+            impulse = wp.zeros(max(2, dim), dtype=wp.float64, requires_grad=grad)
+            slip = wp.empty_like(markers, requires_grad=False)
+            wp.launch(
+                kernel,
+                markers.shape,
+                inputs=[fluid, markers, q, body, dt, gain],
+                outputs=[delta, impulse, slip],
+            )
+            corrected = wp.empty_like(u, requires_grad=grad)
+            wp.launch(flow.add, u.shape, inputs=[fluid, delta], outputs=[corrected])
+            fluid = project(corrected)
+            updated = wp.empty_like(body, requires_grad=grad)
+            wp.launch(
+                structure.react_material,
+                dim,
+                inputs=[body, impulse, material, dt],
+                outputs=[updated],
+            )
+            body = updated
+    return fluid, body

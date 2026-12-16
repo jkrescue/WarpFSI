@@ -1,16 +1,38 @@
 # WarpFSI
 
-Add immersed boundaries, MAC flow and planar structural dynamics to an existing NVIDIA Warp program. Keep your own arrays, time integrator, kernels, streams and `wp.Tape`. The included cylinder solver uses the same device functions.
+Simulate flow, structural motion and immersed boundaries in NVIDIA Warp. Differentiate custom objectives with respect to loads, viscosity and structural parameters. Keep your own arrays, time integrator, kernels, streams and `wp.Tape`. The included cylinder solver uses the same device functions.
 
 ## Install
 
-Download the wheel from [v0.11.0](https://github.com/jkrescue/WarpFSI/releases/tag/v0.11.0) with repository access. In a Python 3.11+ environment run
+Download the wheel from [v0.12.0](https://github.com/jkrescue/WarpFSI/releases/tag/v0.12.0) with repository access. In a Python 3.11+ environment run
 
 ```bash
-python -m pip install --timeout 120 ./warp_fsi-0.11.0-py3-none-any.whl
+python -m pip install --timeout 120 ./warp_fsi-0.12.0-py3-none-any.whl
 ```
 
-All Warp kernels run on CPU or CUDA. The bundled FFT projector uses NumPy on CPU and needs CuPy on CUDA. For that workflow install the wheel with `[cu12]` or `[cu13]` matching your runtime, for example `python -m pip install './warp_fsi-0.11.0-py3-none-any.whl[cu13,hydrogym]'` for CUDA 13 and HydroGym.
+All Warp kernels run on CPU or CUDA. The bundled FFT projector uses NumPy on CPU and needs CuPy on CUDA. For that workflow install the wheel with `[cu12]` or `[cu13]` matching your runtime, for example `python -m pip install './warp_fsi-0.12.0-py3-none-any.whl[cu13]'` for CUDA 13. HydroGym is optional.
+
+## Forward simulation and parameter fitting
+
+From a checkout with the wheel installed, run
+
+```bash
+warp-fsi init spin spin.json
+warp-fsi run spin.json --output runs/spin
+python -m examples.design --device cpu
+```
+
+[Parameter fitting](examples/design.py) uses Warp kernels and `wp.Tape` to recover spring stiffness and viscosity from a synthetic terminal velocity field and cylinder displacement. NumPy runs the two-variable BFGS update. Use `--device cuda:0` for GPU execution. The default Warp pressure backend needs no CuPy.
+
+| Physics | Differentiable inputs | Native operators |
+|---|---|---|
+| Fluid | Uniform kinematic viscosity | `flow.predict_viscosity`, `flow.Projector` |
+| Structure | Mass, damping, stiffness, inertia, angular damping and torsion | `structure.advance_material`, `structure.react_material` |
+| Coupled disk | Fluid and structural parameters, force and torque history | `structure.coupling_gain`, `ibm.coupled_correction_cubic`, `coupled_step` |
+
+Use FP64 arrays with `requires_grad=True` for design variables. Store [mass, damping, stiffness] in `material`, appending [inertia, angular damping, torsion] for rotation. Use positive effective mass, inertia and viscosity, nonnegative support coefficients and a stable time step. Compute the gain **inside** the tape so its sensitivity is included. The rotational gain uses a minimum of two effective masses and has a kink at equality.
+
+`coupled_step` returns fresh Warp arrays. Pass the active tape during differentiation, or omit it for forward simulation. Supply your own loss kernel and call `tape.backward(loss=loss)`. The [gradient checks](tests/test_design.py) include independent fluid and structural cases.
 
 ## Use Warp directly
 
@@ -112,7 +134,7 @@ Cylinder runs report `wall_slip` in `summary.json`. It samples 512 points on the
 
 ## Validation
 
-From a checkout, run `python -m pip install -e '.[test,hydrogym]'` and `python -m pytest -q --device cpu`. Add `--long-cases` to compare full cylinder trajectories. Validation covers CPU and NVIDIA GB10. Other GPU models, the vibration lock-in range and lift phase still need independent verification.
+From a checkout, run `python -m pip install -e '.[test]'` and `python -m pytest -q --device cpu`. Add `--long-cases` to compare full cylinder trajectories. Validation covers CPU and NVIDIA GB10. Other GPU models, the vibration lock-in range and lift phase still need independent verification.
 
 Run `python -m examples.validate --level 1 --device cpu` from the repository root. Select a level or use `--level all` for the [full report](results/benchmarks.json). For CUDA, install the matching CuPy extra and select `--device cuda:0`.
 

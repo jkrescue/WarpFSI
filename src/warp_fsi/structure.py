@@ -3,6 +3,9 @@
 import warp as wp
 
 __all__ = [
+    "advance_material",
+    "react_material",
+    "coupling_gain",
     "advance_rigid",
     "react_rigid",
     "feedback_rigid",
@@ -168,3 +171,52 @@ def feedback_rigid(
     force[0] = wp.vec3d(
         -wp.tanh(g[0] * q[0][1]), -wp.tanh(g[1] * q[1][1]), -wp.tanh(g[2] * q[2][1])
     )
+
+
+@wp.func
+def _coefficients(material: Vector, axis: int):
+    # Translations share one support. The third coordinate is the disk angle.
+    start = 0
+    if axis == 2:
+        start = 3
+    return wp.vec3d(material[start], material[start + 1], material[start + 2])
+
+
+@wp.kernel
+def advance_material(
+    q: Body,
+    force: wp.array2d(dtype=real),
+    step: int,
+    material: Vector,
+    dt: real,
+    out: Body,
+):
+    """One thread per coordinate. Material is [m,c,k] plus optional [I,c_theta,k_theta]."""
+    axis = wp.tid()
+    p = _coefficients(material, axis)
+    out[axis] = midpoint(q[axis], force[step, axis], p[0], p[1], p[2], dt)
+
+
+@wp.kernel
+def react_material(q: Body, impulse: Vector, material: Vector, dt: real, out: Body):
+    """Use the y impulse for a single transverse coordinate."""
+    axis = wp.tid()
+    p = _coefficients(material, axis)
+    j = axis
+    if q.shape[0] == 1:
+        j = 1
+    out[axis] = apply_impulse(q[axis], impulse[j], p[0], p[1], p[2], dt)
+
+
+@wp.kernel
+def coupling_gain(material: Vector, dt: real, radius: real, count: int, gain: Vector):
+    """Launch once per constant design. Differentiate the IBM relaxation too."""
+    h = dt * real(0.5)
+    denom = material[0] + h * material[1] + h * h * material[2]
+    if material.shape[0] == 6:
+        rotary = (material[3] + h * material[4] + h * h * material[5]) / (
+            radius * radius
+        )
+        denom = wp.min(denom, rotary)
+    length = real(2.0) * real(wp.pi) * radius
+    gain[0] = (length / real(count)) / (real(1.0) + length / denom)

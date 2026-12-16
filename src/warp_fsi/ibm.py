@@ -15,6 +15,8 @@ __all__ = [
     "transverse_correction",
     "disk_correction",
     "disk_correction_cubic",
+    "coupled_correction",
+    "coupled_correction_cubic",
     "translation_correction",
     "translation_correction_cubic",
     "linear_weight",
@@ -251,6 +253,40 @@ def _transfer_kernels(sample, spread):
         ok = spread(delta, k, xy[0], xy[1], values[m, k])
         valid[m, k] = int(ok)
 
+    @wp.func
+    def wall(
+        u: _Field,
+        markers: _Points,
+        old: wp.array(dtype=wp.vec2d),
+        q: wp.array(dtype=wp.vec2d),
+        dt: _Real,
+        m: int,
+        k: int,
+        ndof: int,
+    ):
+        # Predicted geometry stays fixed during the correction iterations.
+        x = markers[m, 0]
+        y = markers[m, 1]
+        lever = _Real(0.0)
+        target = _Real(0.0)
+        if ndof == 1:
+            y = y + old[0][0] + dt * old[0][1]
+            target = _Real(k) * q[0][1]
+        else:
+            x = x + old[0][0] + dt * old[0][1]
+            y = y + old[1][0] + dt * old[1][1]
+            target = q[k][1]
+            if ndof == 3:
+                rx = markers[m, 0] - _Real(u.shape[1]) * _Real(0.5)
+                ry = markers[m, 1] - _Real(u.shape[2]) * _Real(0.5)
+                lever = wp.vec2d(-ry, rx)[k]
+        x -= _Real(k) * _Real(0.5)
+        y -= _Real(1 - k) * _Real(0.5)
+        error = sample(u, k, x, y) - target
+        if ndof == 3:
+            error -= lever * q[2][1]
+        return wp.vec4d(x, y, error, lever)
+
     @wp.kernel
     def transverse_correction(
         u: _Field,
@@ -265,14 +301,11 @@ def _transfer_kernels(sample, spread):
     ):
         """Frozen predicted geometry. Add fluid increments and opposite body impulse."""
         m, k = wp.tid()
-        # Freeze the predicted geometry across all constraint iterations.
-        x = markers[m, 0] - _Real(k) * _Real(0.5)
-        y = markers[m, 1] + old[0][0] + dt * old[0][1] - _Real(1 - k) * _Real(0.5)
-        error = sample(u, k, x, y) - _Real(k) * q[0][1]
-        slip[m, k] = error
-        change = -gain * error
+        w = wall(u, markers, old, q, dt, m, k, 1)
+        slip[m, k] = w[2]
+        change = -gain * w[2]
         wp.atomic_add(impulse, k, -change)
-        spread(delta, k, x, y, change)
+        spread(delta, k, w[0], w[1], change)
 
     @wp.kernel
     def translation_correction(
@@ -288,13 +321,11 @@ def _transfer_kernels(sample, spread):
     ):
         """Launch (count,2). State rows hold x and y displacement and velocity."""
         m, k = wp.tid()
-        x = markers[m, 0] + old[0][0] + dt * old[0][1] - _Real(k) * _Real(0.5)
-        y = markers[m, 1] + old[1][0] + dt * old[1][1] - _Real(1 - k) * _Real(0.5)
-        error = sample(u, k, x, y) - q[k][1]
-        slip[m, k] = error
-        change = -gain * error
+        w = wall(u, markers, old, q, dt, m, k, 2)
+        slip[m, k] = w[2]
+        change = -gain * w[2]
         wp.atomic_add(impulse, k, -change)
-        spread(delta, k, x, y, change)
+        spread(delta, k, w[0], w[1], change)
 
     @wp.kernel
     def disk_correction(
@@ -310,17 +341,34 @@ def _transfer_kernels(sample, spread):
     ):
         """Circular wall at grid center plus translation. Fixed angular quadrature."""
         m, k = wp.tid()
-        rx = markers[m, 0] - _Real(u.shape[1]) * _Real(0.5)
-        ry = markers[m, 1] - _Real(u.shape[2]) * _Real(0.5)
-        lever = wp.vec2d(-ry, rx)[k]
-        x = markers[m, 0] + old[0][0] + dt * old[0][1] - _Real(k) * _Real(0.5)
-        y = markers[m, 1] + old[1][0] + dt * old[1][1] - _Real(1 - k) * _Real(0.5)
-        error = sample(u, k, x, y) - q[k][1] - lever * q[2][1]
-        slip[m, k] = error
-        change = -gain * error
+        w = wall(u, markers, old, q, dt, m, k, 3)
+        slip[m, k] = w[2]
+        change = -gain * w[2]
         wp.atomic_add(impulse, k, -change)
-        wp.atomic_add(impulse, 2, -change * lever)
-        spread(delta, k, x, y, change)
+        wp.atomic_add(impulse, 2, -change * w[3])
+        spread(delta, k, w[0], w[1], change)
+
+    @wp.kernel
+    def coupled_correction(
+        u: _Field,
+        markers: _Points,
+        old: wp.array(dtype=wp.vec2d),
+        q: wp.array(dtype=wp.vec2d),
+        dt: _Real,
+        gain: wp.array(dtype=_Real),
+        delta: _Field,
+        impulse: wp.array(dtype=_Real),
+        slip: _Points,
+    ):
+        """Use gain[0] on tape. State rows select y, xy or xy plus rotation."""
+        m, k = wp.tid()
+        w = wall(u, markers, old, q, dt, m, k, q.shape[0])
+        slip[m, k] = w[2]
+        change = -gain[0] * w[2]
+        wp.atomic_add(impulse, k, -change)
+        if q.shape[0] == 3:
+            wp.atomic_add(impulse, 2, -change * w[3])
+        spread(delta, k, w[0], w[1], change)
 
     return (
         gather_mac2d,
@@ -328,6 +376,7 @@ def _transfer_kernels(sample, spread):
         transverse_correction,
         translation_correction,
         disk_correction,
+        coupled_correction,
     )
 
 
@@ -337,6 +386,7 @@ def _transfer_kernels(sample, spread):
     transverse_correction,
     translation_correction,
     disk_correction,
+    coupled_correction,
 ) = _transfer_kernels(sample_linear_periodic_y, spread_add_linear_periodic_y)
 (
     gather_cubic_mac2d,
@@ -344,6 +394,7 @@ def _transfer_kernels(sample, spread):
     transverse_correction_cubic,
     translation_correction_cubic,
     disk_correction_cubic,
+    coupled_correction_cubic,
 ) = _transfer_kernels(sample_cubic_periodic_y, spread_add_cubic_periodic_y)
 
 

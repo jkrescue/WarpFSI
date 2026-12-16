@@ -3,12 +3,14 @@
 from typing import TYPE_CHECKING
 
 from . import flow, ibm, structure
+from ._step import coupled_step
 
 if TYPE_CHECKING:
     from .case import Case
     from .solver import PlanarState, RigidState, Solver, State
 
 __all__ = [
+    "coupled_step",
     "flow",
     "structure",
     "ibm",
