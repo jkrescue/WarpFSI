@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 WarpFSI contributors. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Parameter identification from analytical or simulated terminal measurements."""
+"""Parameter identification from synthetic terminal measurements."""
 
 import argparse
 import json

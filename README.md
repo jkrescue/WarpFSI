@@ -2,7 +2,7 @@
 
 [![Warp](https://img.shields.io/badge/Warp-1.21.0.dev0-548000?style=flat-square&logo=nvidia&logoColor=white)](VERSION.md)
 [![Python](https://img.shields.io/badge/Python-3.11%2B-326b9b?style=flat-square&logo=python&logoColor=white)](pyproject.toml)
-[![Jupyter](https://img.shields.io/badge/Jupyter-4%20recipes-cc5116?style=flat-square&logo=jupyter&logoColor=white)](#gpu-recipes)
+[![Jupyter](https://img.shields.io/badge/Jupyter-5%20recipes-cc5116?style=flat-square&logo=jupyter&logoColor=white)](#gpu-recipes)
 [![License](https://img.shields.io/badge/License-Apache%202.0-3768a6?style=flat-square)](LICENSE.md)
 
 [Build](#build) · [GPU recipes](#gpu-recipes) · [API](warp/ibm.py) · [Tests](warp/tests/test_ibm.py) · [中文研究说明](warp/examples/ibm/README.zh.md)
@@ -11,19 +11,13 @@
 
 **Tandem hydrofoils** · Re = 200 · 90° phase lag · [Reproduce the animation](warp/examples/ibm/02_tandem.ipynb)
 
-This research version of [NVIDIA Warp](https://github.com/NVIDIA/warp/tree/40a8800023bc5cdd142bbaabe9dec658d2de853c) adds `warp.ibm` for two-dimensional immersed boundaries and differentiable fluid–structure interaction. Use Warp arrays, launch kernels on your own stream and differentiate through the coupled motion with `wp.Tape`.
+This research build of [NVIDIA Warp](https://github.com/NVIDIA/warp/tree/40a8800023bc5cdd142bbaabe9dec658d2de853c) adds the immersed boundary method (IBM) for 2D flow and fluid–structure interaction. Compose `warp.ibm` kernels with `wp.launch` and differentiate coupled steps with `wp.Tape`.
 
 ## Build
 
-Install this research version of `warp-lang` in a fresh environment. Check the host architecture with `uname -m`.
+Use a fresh environment. This checkout builds `warp-lang` with `warp.ibm`. Installing `warp-lang` from PyPI alone omits these research kernels.
 
-| Linux host | Installation |
-|---|---|
-| ARM64 (`aarch64`) with CUDA | [Tested GB10 wheel and checksum](https://github.com/jkrescue/WarpFSI/releases/tag/ibm-2026.12.1) or build below |
-| x86-64 (`x86_64`) with CUDA | Build below on the target host |
-| CPU only, either architecture | Build below with `uv run build_lib.py --no-cuda` and use `--device cpu` for the examples |
-
-The GPU build needs [uv](https://docs.astral.sh/uv/), a C++ compiler, an NVIDIA driver and `nvcc` on your path. Hardware validation covers ARM64. x86-64 remains untested.
+For Linux with CUDA, install [uv](https://docs.astral.sh/uv/), a C++ compiler, an NVIDIA driver and the CUDA toolkit with `nvcc` on your path.
 
 ```bash
 git clone https://github.com/jkrescue/WarpFSI.git
@@ -35,9 +29,11 @@ uv pip install -e .
 python -m unittest warp.tests.test_ibm
 ```
 
-## First boundary correction
+- **Linux ARM64** · Tested on GB10 with CUDA 13.0. Use this checkout for all five recipes. The [previous wheel](https://github.com/jkrescue/WarpFSI/releases/tag/ibm-2026.12.1) predates the disk example.
+- **Linux x86-64** · Build on the target machine using the same commands. Hardware validation is pending.
+- **CPU only** · Replace the build command with `uv run build_lib.py --no-cuda` and use `--device cpu` for the simulation scripts.
 
-Sample a unit flow at a stationary marker, compute the impulse and spread it back to the staggered grid. With a gain of 0.5 the two components sum to −1. This is one correction before pressure projection.
+## Sample a marker on the GPU
 
 ```python
 import warp as wp
@@ -47,22 +43,21 @@ with wp.ScopedDevice("cuda:0"):
     grid = wp.ibm.make_grid_2d()
     u = wp.ones((2, 8, 8), dtype=wp.float64)
     x = wp.array([[3.25, 4.75]], dtype=wp.float64)
-    v, wall = wp.empty_like(x), wp.zeros_like(x)
-    gain = wp.array([0.5], dtype=wp.float64)
-    impulse, delta = wp.empty_like(x), wp.zeros_like(u)
-    valid = wp.empty(x.shape, dtype=wp.int32)
+    v = wp.empty_like(x)
     wp.launch(wp.ibm.gather_mac2d, x.shape, inputs=[u, x, grid], outputs=[v])
-    wp.launch(wp.ibm.compute_direct_forcing, x.shape, inputs=[v, wall, gain], outputs=[impulse])
-    wp.launch(wp.ibm.scatter_add_mac2d, x.shape, inputs=[x, impulse, grid], outputs=[delta, valid])
-    print(valid.numpy(), delta.numpy().sum())
+    print(v.numpy())  # [[1. 1.]]
 ```
+
+The [module example](warp/ibm.py) applies a wall impulse and spreads it back to the grid.
 
 ## GPU recipes
 
-Run JupyterLab from the checkout. Choose the environment above and run the cells in order. All notebooks start on `cuda:0`. The default pressure solver uses Warp alone. The larger hydrofoil case selects `backend="fft"` and uses CuPy on CUDA. For CUDA 12, replace `cupy-cuda13x` with `cupy-cuda12x`.
+Launch JupyterLab from the checkout. Open any notebook in `warp/examples/ibm/` with the current Python kernel and run all cells. Each starts independently on `cuda:0`.
 
 ```bash
-uv pip install jupyterlab ipykernel matplotlib cupy-cuda13x
+uv pip install jupyterlab ipykernel matplotlib
+# Tandem hydrofoils only. Use cupy-cuda12x for CUDA 12.
+uv pip install cupy-cuda13x
 python -m jupyterlab
 ```
 
@@ -71,28 +66,36 @@ python -m jupyterlab
 | [01 · Marker transfer](warp/examples/ibm/01_transfer.ipynb) | Write a wall law inside a Warp kernel | Compare the gain derivative with finite differences |
 | [02 · Tandem hydrofoils](warp/examples/ibm/02_tandem.ipynb) | Move two immersed surfaces on a fixed mesh | Measure slip on each foil and render vorticity |
 | [03 · Coupled inversion](warp/examples/ibm/03_identify.ipynb) | Transfer reaction impulses to a spring-mounted body | Recover stiffness, viscosity and inlet speed from synthetic data |
-| [04 · Shape optimization](warp/examples/ibm/04_shape.ipynb) | Differentiate marker positions and quadrature weights | Reduce integrated displacement at fixed area |
+| [04 · Shape optimization](warp/examples/ibm/04_shape.ipynb) | Differentiate marker positions and quadrature weights | Reduce integrated squared displacement at fixed area |
+| [05 · Immersed disk](warp/examples/ibm/05_damping.ipynb) | Compare wall slip and reactions across IBM iterations | Check force and torque gradients, then replay the optimized controls at half the time step |
 
-For batch runs, use the same implementations from the command line. Choose fresh output paths for the hydrofoil snapshots and animation.
+<details>
+<summary>Run the examples from the command line</summary>
+
+Choose fresh paths for snapshots and the animation.
 
 ```bash
 python -m warp.examples.ibm.example_tandem runs/tandem --device cuda:0
 python -m warp.examples.ibm.plot_tandem runs/tandem runs/tandem.gif
 python -m warp.examples.ibm.example_identify --device cuda:0
 python -m warp.examples.ibm.example_shape --device cuda:0
-python -m warp.tests -s default -k TestIBM
+python -m warp.examples.ibm.example_damping --device cuda:0
 ```
+
+</details>
 
 ## Scope
 
-IBM uses FP64 face velocities on a 2D staggered grid with periodic y. The coupled examples use lumped structural coordinates. Hydrofoil motion is prescribed. The optimization examples exercise numerical models with synthetic data. They have no experimental validation.
+The solver uses FP64 face velocities on a 2D grid with periodic y. Pressure projection defaults to Warp. The tandem case uses CuPy FFTs on CUDA and prescribed foil motion. The coupled examples use lumped structural models. Inversion uses synthetic data. Experimental validation is pending.
 
-The research changes live in [warp.ibm](warp/ibm.py), [its implementation](warp/_src/ibm), [examples](warp/examples/ibm), tests and documentation. The upstream version string is preserved. Record the Git commit alongside results.
+Record `git rev-parse HEAD` with results because this build retains the upstream version number.
 
 ## License
 
-Warp is provided under the Apache License, Version 2.0.
-Please see [LICENSE.md](https://github.com/NVIDIA/warp/blob/main/LICENSE.md) for full license text.
+[Apache-2.0](LICENSE.md) · [Third-party licenses](licenses)
+
+<details>
+<summary>Dependency notices and NVIDIA license terms</summary>
 
 This project will download and install additional third-party open source software projects.
 Review the license terms of these open source projects before use.
@@ -103,7 +106,7 @@ When building Warp from source using the `build_lib.py` script, the build proces
 downloads [NVIDIA libmathdx](https://developer.nvidia.com/cublasdx-downloads). Pre-built Warp
 packages (e.g., from PyPI) already include libmathdx statically linked into the library binaries.
 In both cases, libmathdx is governed by the
-[NVIDIA Software License Agreement](https://github.com/NVIDIA/warp/blob/main/licenses/libmathdx-LICENSE.txt).
+[NVIDIA Software License Agreement](licenses/libmathdx-LICENSE.txt).
 
 NOTICE AND DISCLAIMER: This software automatically retrieves, accesses or interacts with external
 materials. Those retrieved materials are not distributed with this software and are governed solely
@@ -121,10 +124,10 @@ Pre-built Warp packages statically link the following NVIDIA CUDA Toolkit compon
 binaries: NVRTC, the CUDA runtime, nvPTXCompiler, and nvJitLink. Warp's repository and packages also
 include the libdevice bitcode library (`warp/native/libdevice/libdevice.10.bc`). These components are
 governed by the
-[NVIDIA Software License Agreement and CUDA Supplement](https://github.com/NVIDIA/warp/blob/main/licenses/cuda-LICENSE.txt).
+[NVIDIA Software License Agreement and CUDA Supplement](licenses/cuda-LICENSE.txt).
 
 Licenses for other third-party code included in Warp are in the
-[licenses](https://github.com/NVIDIA/warp/tree/main/licenses) directory.
+[licenses](licenses) directory.
 
 ### Optional cuTile Dependencies
 
@@ -137,7 +140,7 @@ them itself.
 The cuTile packages themselves, [cuda-tile](https://pypi.org/project/cuda-tile/) and
 [cuda-tile-preview](https://pypi.org/project/cuda-tile-preview/), are open source (Apache-2.0).
 They depend on the following NVIDIA proprietary CUDA Toolkit components, which are governed by the
-[NVIDIA Software License Agreement and CUDA Supplement](https://github.com/NVIDIA/warp/blob/main/licenses/cuda-LICENSE.txt):
+[NVIDIA Software License Agreement and CUDA Supplement](licenses/cuda-LICENSE.txt):
 
 - [nvidia-cuda-crt](https://pypi.org/project/nvidia-cuda-crt/)
 - [nvidia-cuda-nvcc](https://pypi.org/project/nvidia-cuda-nvcc/)
@@ -145,3 +148,5 @@ They depend on the following NVIDIA proprietary CUDA Toolkit components, which a
 - [nvidia-cuda-tileiras](https://pypi.org/project/nvidia-cuda-tileiras/)
 - [nvidia-nvjitlink](https://pypi.org/project/nvidia-nvjitlink/)
 - [nvidia-nvvm](https://pypi.org/project/nvidia-nvvm/)
+
+</details>

@@ -13,7 +13,10 @@ with frameworks such as PyTorch, JAX and Paddle.
 Quickstart
 ----------
 
-Install Warp from `PyPI <https://pypi.org/project/warp-lang>`_:
+For :doc:`immersed boundaries <api_reference/warp_ibm>`, use the
+`research build and GPU notebooks <https://github.com/jkrescue/WarpFSI#build>`_.
+
+Install upstream Warp from `PyPI <https://pypi.org/project/warp-lang>`_:
 
 .. code-block:: sh
 

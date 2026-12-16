@@ -8,6 +8,7 @@ import numpy as np
 
 import warp as wp
 import warp.ibm
+from warp.examples.ibm.example_damping import simulate
 from warp.examples.ibm.example_shape import evaluate
 from warp.tests.unittest_utils import add_function_test, get_test_devices
 
@@ -192,6 +193,27 @@ def test_projection_buffers(test, device):
             plan.poisson(rhs, rhs)
 
 
+def test_disk_control(test, device):
+    plan = wp.ibm.PressureProjector(24, device=device, inlet=True)
+    control = np.zeros((12, 2))
+    response = simulate(plan, control, gradient=True)
+    q, grad = response.positions, response.gradient
+    dry = simulate(plan, control, coupled=False)
+    np.testing.assert_allclose(dry.positions[:, 0], 0.0, atol=1e-14)
+    test.assertGreater(abs(q[-1, 2] - dry.positions[-1, 2]), 1e-5)
+    test.assertTrue(np.isfinite(q).all())
+    test.assertGreater(q[-1, 0], 0.0)
+    test.assertLess(abs(q[-1, 2]), 0.08)
+    for axis in range(2):
+        perturbation = np.zeros_like(control)
+        perturbation[2, axis] = 1.0e-4
+        plus = simulate(plan, control + perturbation).cost
+        minus = simulate(plan, control - perturbation).cost
+        test.assertGreater(abs(grad[2, axis]), 1.0e-6)
+        np.testing.assert_allclose(grad[2, axis], (plus - minus) / 2.0e-4, rtol=1e-5)
+    test.assertLess(simulate(plan, -0.1 * grad).cost, response.cost)
+
+
 class TestIBM(unittest.TestCase):
     def test_grid(self):
         with self.assertRaises(ValueError):
@@ -201,6 +223,7 @@ class TestIBM(unittest.TestCase):
 
 
 devices = get_test_devices()
+add_function_test(TestIBM, "test_disk_control", test_disk_control, devices=devices)
 add_function_test(TestIBM, "test_projection_buffers", test_projection_buffers, devices=devices)
 for backend in ("warp", "fft"):
     add_function_test(TestIBM, f"test_projection_{backend}", test_pressure_projection, devices=devices, backend=backend)

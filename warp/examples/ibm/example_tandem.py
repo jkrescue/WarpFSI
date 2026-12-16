@@ -47,7 +47,7 @@ def motion(t, index):
     return np.array([pose, twist])
 
 
-def simulate(folder, device, cycles=8):
+def simulate(folder, device, cycles=8, *, verbose=True):
     """Advance with unit time steps and save the last period only."""
     print("step rms_slip/U interior_max_div max_component")
     with wp.ScopedDevice(device):
@@ -100,7 +100,8 @@ def simulate(folder, device, cycles=8):
                 slip = np.sqrt(np.mean(np.sum((sampled.numpy() - target.numpy()) ** 2, axis=1))) / SPEED
                 div = np.diff(field[0], axis=0) + np.diff(field[1, :-1], axis=1, append=field[1, :-1, :1])
                 residual = np.abs(div).max()
-                print(step, slip, residual, np.max(abs(field)), flush=True)
+                if verbose:
+                    print(step, slip, residual, np.max(abs(field)), flush=True)
                 if not valid.numpy().all() or not residual < 1e-10 or not np.isfinite(slip):
                     raise ArithmeticError(f"Invalid solution at step {step}")
                 if step > (cycles - 1) * PERIOD:

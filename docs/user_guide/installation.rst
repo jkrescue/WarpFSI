@@ -1,7 +1,12 @@
 Installation
 ============
 
-Warp requires Python 3.11 or newer. We publish ``warp-lang`` wheels on PyPI for Windows (x86-64), Linux (x86-64 and AArch64), and macOS (Apple Silicon). The Windows x86-64 and Linux wheels support CPU execution and CUDA acceleration. The macOS wheels support CPU execution but not Metal acceleration.
+.. note::
+
+    For ``warp.ibm``, follow the `research build instructions <https://github.com/jkrescue/WarpFSI#build>`_.
+    The packages below are upstream Warp distributions.
+
+Warp requires Python 3.11 or newer. NVIDIA publishes ``warp-lang`` wheels on PyPI for Windows (x86-64), Linux (x86-64 and AArch64), and macOS (Apple Silicon). The Windows x86-64 and Linux wheels support CPU execution and CUDA acceleration. The macOS wheels support CPU execution but not Metal acceleration.
 
 Starting with Warp 1.19.0, PyPI releases and release candidates also include an experimental Windows on Arm wheel.
 See :ref:`windows-on-arm`.
