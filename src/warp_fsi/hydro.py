@@ -13,10 +13,14 @@ class _Motion:
 
     def __init__(self, solver):
         self.solver = solver
+        self.num_inputs = solver.ndof
+        self.num_outputs = 2 * solver.ndof
         self.reset()
 
     def reset(self, q0=None, t=0.0):
-        if t or (q0 is not None and not np.array_equal(q0, self.solver.initial)):
+        if t or (
+            q0 is not None and not np.array_equal(q0, self.solver.initial.ravel())
+        ):
             raise ValueError("Only a full reset to the initial flow is supported")
         self.solver.reset()
         self.t = 0.0
@@ -26,10 +30,13 @@ class _Motion:
 
     def get_observations(self):
         q = self.solver.state
+        if self.solver.ndof == 2:
+            return np.array([q.x, q.velocity_x, q.y, q.velocity])
         return np.array([q.y, q.velocity])
 
     def evaluate_objective(self):
-        return self.solver.state.y**2
+        q = self.solver.state
+        return q.y**2 + (q.x**2 if self.solver.ndof == 2 else 0.0)
 
 
 class _Stepper:
@@ -42,9 +49,15 @@ class _Stepper:
 
     def step(self, iteration, control):
         force = np.asarray(control, dtype=float)
-        if force.shape != (1,) or abs(force[0]) > self.flow.MAX_CONTROL:
-            raise ValueError("Expected one force in [-1,1]")
-        self.flow.t = self.flow.solver.step(force[0]).time
+        if (
+            force.shape != (self.flow.num_inputs,)
+            or not np.isfinite(force).all()
+            or np.any(np.abs(force) > self.flow.MAX_CONTROL)
+        ):
+            raise ValueError("Expected one force per axis in [-1,1]")
+        self.flow.t = self.flow.solver.step(
+            force[0] if self.flow.num_inputs == 1 else force
+        ).time
 
 
 class _Environment(FlowEnv):

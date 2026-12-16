@@ -2,6 +2,7 @@
 
 import argparse
 import json
+from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -231,11 +232,51 @@ def moving_cylinder(device):
     return report
 
 
+def planar_summary(folder, ur):
+    """Use the second half of the planar preset in convective units."""
+    history = np.genfromtxt(folder / "history.csv", names=True, delimiter=",")
+    report = json.loads((folder / "summary.json").read_text())
+    t = history["time"] / 120
+    window = t > t[-1] - 72
+    x, y = history["x"][window] / 12, history["y"][window] / 12
+    dx = x - x.mean()
+    spectrum = np.abs(np.fft.rfft(dx * np.hanning(len(dx))))
+    return dict(
+        ur=ur,
+        end_time=float(t[-1]),
+        peak_x_D_U=float((1 + np.argmax(spectrum[1:])) / 72),
+        mean_x_D=float(x.mean()),
+        rms_x_D=rms(dx),
+        rms_y_D=rms(y),
+        fx_D_U=frequency(t[window], dx),
+        fy_D_U=frequency(t[window], y),
+        final_slip=report["wall_slip"]["total"],
+        final_max_div=report["diagnostics"]["max_div"],
+    )
+
+
+def planar(device):
+    case = Case.preset("planar")
+    result = []
+    with TemporaryDirectory() as root:
+        for ur in (4, 6, 8):
+            folder = Path(root) / str(ur)
+            cfg = case.solver | dict(stiffness=case.solver["stiffness"] * (6 / ur) ** 2)
+            run = replace(case, solver=cfg)
+            run.run(folder, device=device)
+            result.append(planar_summary(folder, ur))
+            if ur == 8:
+                extended = Path(root) / "extended"
+                run.run(extended, device=device, restart=folder / "state.npz")
+                result.append(planar_summary(extended, ur))
+    return result
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--device", default="auto")
     p.add_argument(
-        "--level", choices=["1", "2", "3", "4", "5", "6", "all"], required=True
+        "--level", choices=["1", "2", "3", "4", "5", "6", "7", "all"], required=True
     )
     args = p.parse_args()
     if hasattr(wp.config, "log_level"):
@@ -250,6 +291,7 @@ def main():
         "viv": lambda: [sweep(device, u) for u in range(3, 11)],
         "control": lambda: control(device),
         "moving_cylinder": lambda: moving_cylinder(device),
+        "planar": lambda: planar(device),
     }
     if args.level == "all":
         report = dict(

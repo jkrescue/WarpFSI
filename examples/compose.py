@@ -6,7 +6,18 @@ import warp as wp
 from warp_fsi import flow, ibm, structure
 
 
-def trajectory(actions, *, device="cpu", inlet=True, backend="warp"):
+def trajectory(actions, *, device="cpu", inlet=True, backend="warp", axes="y"):
+    actions = np.asarray(actions, dtype=float)
+    planar = axes == "xy"
+    if (
+        axes not in ("y", "xy")
+        or actions.ndim == 0
+        or not actions.size
+        or actions.shape[1:] != ((2,) if planar else ())
+    ):
+        raise ValueError("Expected (steps,) for y or (steps,2) for xy")
+    dim = len(axes)
+    body0 = [[0.07, -0.01], [0.13, 0.01]] if planar else [[0.13, 0.01]]
     n, diameter, dt = 32, 8, 0.5
     mass = np.pi * (diameter / 2) ** 2
     count = round(np.pi * diameter / 1.5)
@@ -18,9 +29,11 @@ def trajectory(actions, *, device="cpu", inlet=True, backend="warp"):
     with wp.ScopedDevice(device):
         plan = flow.Projector(n, inlet=inlet, backend=backend)
         markers = wp.array(points, dtype=wp.float64)
-        force = wp.array(actions, dtype=wp.float64, requires_grad=True)
+        force = wp.array(
+            actions, dtype=wp.vec2d if planar else wp.float64, requires_grad=True
+        )
         u = wp.array(initial, dtype=wp.float64, requires_grad=True)
-        q = wp.array([[0.13, 0.01]], dtype=wp.vec2d, requires_grad=True)
+        q = wp.array(body0, dtype=wp.vec2d, requires_grad=True)
         cost = wp.zeros(1, dtype=wp.float64, requires_grad=True)
 
         def project(field, tape):
@@ -34,8 +47,8 @@ def trajectory(actions, *, device="cpu", inlet=True, backend="warp"):
                 body = wp.empty_like(q)
                 pred = wp.empty_like(u)
                 wp.launch(
-                    structure.advance,
-                    1,
+                    structure.advance_xy if planar else structure.advance,
+                    dim,
                     inputs=[q, force, i, mass, 0.0, 1.0, dt],
                     outputs=[body],
                 )
@@ -52,7 +65,7 @@ def trajectory(actions, *, device="cpu", inlet=True, backend="warp"):
                 impulse = wp.zeros(2, dtype=wp.float64, requires_grad=True)
                 slip = wp.empty((count, 2), dtype=wp.float64)
                 wp.launch(
-                    ibm.transverse_correction,
+                    ibm.translation_correction if planar else ibm.transverse_correction,
                     slip.shape,
                     inputs=[fluid, markers, q, body, dt, gain],
                     outputs=[delta, impulse, slip],
@@ -62,17 +75,22 @@ def trajectory(actions, *, device="cpu", inlet=True, backend="warp"):
                 u = project(corrected, tape)
                 q = wp.empty_like(body)
                 wp.launch(
-                    structure.react,
-                    1,
+                    structure.react_xy if planar else structure.react,
+                    dim,
                     inputs=[body, impulse, mass, 0.0, 1.0, dt],
                     outputs=[q],
                 )
                 wp.launch(
-                    structure.displacement_cost, 1, inputs=[q, dt], outputs=[cost]
+                    structure.displacement_cost, dim, inputs=[q, dt], outputs=[cost]
                 )
 
         tape.backward(loss=cost)
-        return q.numpy()[0], u.numpy(), cost.numpy()[0], force.grad.numpy()
+        return (
+            (q.numpy() if planar else q.numpy()[0]),
+            u.numpy(),
+            cost.numpy()[0],
+            force.grad.numpy(),
+        )
 
 
 if __name__ == "__main__":

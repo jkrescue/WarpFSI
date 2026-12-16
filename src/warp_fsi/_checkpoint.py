@@ -12,6 +12,8 @@ import warp as wp
 def signature(s):
     # Keep the 0.4 signature for its original discretization.
     options = {}
+    if s.ndof == 2:
+        options["axes"] = s.axes
     if s.mode != "oscillator" and s.advection != "advective":
         options["advection"] = s.advection
     if s.mode in ("fixed", "coupled", "prescribed"):
@@ -74,8 +76,8 @@ def load(s, path):
             raise ValueError("Invalid step")
         fluid = s.mode != "oscillator"
         shapes = dict(
-            q=(1, 2),
-            geometry=(1, 2),
+            q=(s.ndof, 2),
+            geometry=(s.ndof, 2),
             u=(2, s.n, s.n) if fluid else (0,),
             impulses=(s.iters if fluid and step else 0, 2),
             outlet=(0,),
@@ -88,6 +90,10 @@ def load(s, path):
             if a.shape != shape or a.dtype != np.float64 or not np.isfinite(a).all():
                 raise ValueError(f"Invalid checkpoint field {name}")
             fields[name] = a
+    if s.ndof == 2 and not all(
+        s._valid_x(fields[key][0, 0]) for key in ("q", "geometry")
+    ):
+        raise ValueError("Invalid checkpoint x position")
     # Commit only after all fields have been validated and transferred.
     q = wp.array(fields["q"], dtype=wp.vec2d)
     geometry = wp.array(fields["geometry"], dtype=wp.vec2d)

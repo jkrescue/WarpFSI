@@ -13,6 +13,8 @@ __all__ = [
     "Grid2D",
     "grid2d",
     "transverse_correction",
+    "translation_correction",
+    "translation_correction_cubic",
     "linear_weight",
     "cubic_weight",
     "valid_cubic_stencil",
@@ -270,15 +272,45 @@ def _transfer_kernels(sample, spread):
         wp.atomic_add(impulse, k, -change)
         spread(delta, k, x, y, change)
 
-    return gather_mac2d, scatter_add_mac2d, transverse_correction
+    @wp.kernel
+    def translation_correction(
+        u: _Field,
+        markers: wp.array2d(dtype=_Real),
+        old: wp.array(dtype=wp.vec2d),
+        q: wp.array(dtype=wp.vec2d),
+        dt: _Real,
+        gain: _Real,
+        delta: _Field,
+        impulse: wp.array(dtype=_Real),
+        slip: wp.array2d(dtype=_Real),
+    ):
+        """Launch (count,2). State rows hold x and y displacement and velocity."""
+        m, k = wp.tid()
+        x = markers[m, 0] + old[0][0] + dt * old[0][1] - _Real(k) * _Real(0.5)
+        y = markers[m, 1] + old[1][0] + dt * old[1][1] - _Real(1 - k) * _Real(0.5)
+        error = sample(u, k, x, y) - q[k][1]
+        slip[m, k] = error
+        change = -gain * error
+        wp.atomic_add(impulse, k, -change)
+        spread(delta, k, x, y, change)
+
+    return (
+        gather_mac2d,
+        scatter_add_mac2d,
+        transverse_correction,
+        translation_correction,
+    )
 
 
-gather_mac2d, scatter_add_mac2d, transverse_correction = _transfer_kernels(
-    sample_linear_periodic_y, spread_add_linear_periodic_y
+gather_mac2d, scatter_add_mac2d, transverse_correction, translation_correction = (
+    _transfer_kernels(sample_linear_periodic_y, spread_add_linear_periodic_y)
 )
-gather_cubic_mac2d, scatter_add_cubic_mac2d, transverse_correction_cubic = (
-    _transfer_kernels(sample_cubic_periodic_y, spread_add_cubic_periodic_y)
-)
+(
+    gather_cubic_mac2d,
+    scatter_add_cubic_mac2d,
+    transverse_correction_cubic,
+    translation_correction_cubic,
+) = _transfer_kernels(sample_cubic_periodic_y, spread_add_cubic_periodic_y)
 
 
 @wp.kernel

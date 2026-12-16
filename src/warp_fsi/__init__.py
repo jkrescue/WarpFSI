@@ -6,9 +6,9 @@ from . import flow, ibm, structure
 
 if TYPE_CHECKING:
     from .case import Case
-    from .solver import Solver, State
+    from .solver import PlanarState, Solver, State
 
-__all__ = ["flow", "structure", "ibm", "Case", "Solver", "State"]
+__all__ = ["flow", "structure", "ibm", "Case", "Solver", "State", "PlanarState"]
 
 
 def __getattr__(name):
@@ -17,7 +17,7 @@ def __getattr__(name):
         from .case import Case
 
         return Case
-    if name in ("Solver", "State"):
+    if name in ("Solver", "State", "PlanarState"):
         from . import solver
 
         return getattr(solver, name)
