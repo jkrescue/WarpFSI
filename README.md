@@ -1,16 +1,16 @@
 # WarpFSI
 
-Add immersed-boundary interpolation and force transfer to an existing NVIDIA Warp program. Keep your own arrays, time integrator, kernels, streams and `wp.Tape`. The included cylinder solver uses the same device functions.
+Add immersed boundaries, MAC flow and transverse structural dynamics to an existing NVIDIA Warp program. Keep your own arrays, time integrator, kernels, streams and `wp.Tape`. The included cylinder solver uses the same device functions.
 
 ## Install
 
-Download the wheel from [v0.7.0](https://github.com/jkrescue/WarpFSI/releases/tag/v0.7.0) with repository access. In a Python 3.11+ environment run
+Download the wheel from [v0.8.0](https://github.com/jkrescue/WarpFSI/releases/tag/v0.8.0) with repository access. In a Python 3.11+ environment run
 
 ```bash
-python -m pip install --timeout 120 ./warp_fsi-0.7.0-py3-none-any.whl
+python -m pip install --timeout 120 ./warp_fsi-0.8.0-py3-none-any.whl
 ```
 
-Native IBM operators use Warp on CPU or CUDA. The reference solver's GPU pressure projection also needs CuPy. For that workflow install the wheel with `[cu12]` or `[cu13]` matching your runtime, for example `python -m pip install './warp_fsi-0.7.0-py3-none-any.whl[cu13,hydrogym]'` for CUDA 13 and HydroGym.
+All Warp kernels run on CPU or CUDA. The bundled FFT projector uses NumPy on CPU and needs CuPy on CUDA. For that workflow install the wheel with `[cu12]` or `[cu13]` matching your runtime, for example `python -m pip install './warp_fsi-0.8.0-py3-none-any.whl[cu13,hydrogym]'` for CUDA 13 and HydroGym.
 
 ## Use Warp directly
 
@@ -50,7 +50,25 @@ with wp.ScopedDevice(device):
 
 Replace `direct_forcing` with your own boundary law. For a fused `@wp.kernel`, call `ibm.mac_index`, `ibm.sample_linear_periodic_y` and `ibm.spread_add_linear_periodic_y` directly. [Runnable kernel and tape tests](tests/test_assembly.py) include a custom vector layout, gradients and CUDA graph replay.
 
-## Data contract
+## Assemble a time step
+
+[examples/compose.py](examples/compose.py) couples a moving cylinder to the fluid and differentiates displacement cost with respect to three forces. Run `python examples/compose.py` from a checkout after installation. The example uses one correction per step to check integration. Increase the iteration count and check slip for physical studies.
+
+- Launch `flow.predict` and `structure.advance` on your own buffers. Use `structure.move` for prescribed velocity.
+- Project the velocity, apply `ibm.transverse_correction`, then launch `flow.add`, project again and update the body with `structure.react`.
+- For a custom pressure solver, launch `flow.divergence` and `flow.correct` around it. The bundled equivalent inside a recording tape is
+
+```python
+from warp_fsi import flow
+
+plan = flow.Projector(n, device=u.device, inlet=True)
+with wp.Tape() as tape:
+    plan(u, out, rhs=rhs, phi=phi, tape=tape)
+```
+
+Use distinct contiguous FP64 buffers on one device. Velocities have shape `(2,n,n)`, divergence and pressure impulse `(n,n)`. Enable gradients on all four buffers and use fresh outputs per call during recording. For forward use only, disable gradients and omit `tape`. Keep plan creation, launches and backward on one stream. The FFT uses temporary storage.
+
+## IBM data contract
 
 - The 2D MAC operators use FP64 fields `(2, nx, ny)` and markers `(count, 2)`. Positions are physical coordinates. For component 0 the face offset is (0, ½), for component 1 it is (½, 0). Device sampling functions take component index coordinates.
 - Only y wraps. Both x neighbors must be in bounds. Gather returns NaN for an invalid component. Scatter skips that component and writes 0 to its validity flag. Check flags before consuming the result.

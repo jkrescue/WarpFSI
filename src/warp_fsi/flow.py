@@ -2,19 +2,21 @@
 
 import warp as wp
 
-from . import ibm
+from ._projection import Projector
+
+__all__ = ["predict", "add", "divergence", "correct", "outlet_velocity", "Projector"]
 
 real = wp.float64
 Field = wp.array3d(dtype=real)
-Body = wp.array(dtype=wp.vec2d)
-Vector = wp.array(dtype=real)
+Scalar = wp.array2d(dtype=real)
 
 
 @wp.kernel
 def predict(u: Field, nu: real, dt: real, inlet: int, conservative: int, out: Field):
+    """Explicit momentum update on a unit MAC grid. Inlet speed is 0.1."""
     k, i, j = wp.tid()
-    n = u.shape[1]
-    ip, im = (i + 1) % n, (i + n - 1) % n
+    nx, n = u.shape[1], u.shape[2]
+    ip, im = (i + 1) % nx, (i + nx - 1) % nx
     jp, jm = (j + 1) % n, (j + n - 1) % n
     q = u[k, i, j]
     left, right = real(u[k, im, j]), real(u[k, ip, j])
@@ -26,7 +28,7 @@ def predict(u: Field, nu: real, dt: real, inlet: int, conservative: int, out: Fi
             return
         if i == 0:
             left = -q
-        if i == n - 1:
+        if i == nx - 1:
             right = real(q)
             ip = i
     if conservative == 1:
@@ -34,7 +36,7 @@ def predict(u: Field, nu: real, dt: real, inlet: int, conservative: int, out: Fi
         # Recover the implicit outlet normal velocity by continuity.
         top, bottom = u[k, i, jp], u[k, i, jm]
         if k == 0:
-            if inlet == 1 and i == n - 1:
+            if inlet == 1 and i == nx - 1:
                 right = q + uy - u[1, i, jp]
             fx = (q + right) * (q + right) - (left + q) * (left + q)
             fy = (q + top) * (u[1, im, jp] + u[1, i, jp]) - (bottom + q) * (
@@ -42,7 +44,7 @@ def predict(u: Field, nu: real, dt: real, inlet: int, conservative: int, out: Fi
             )
         else:
             east = ux + u[0, i, jm]
-            if inlet == 1 and i == n - 1:
+            if inlet == 1 and i == nx - 1:
                 east = east + bottom - top
             else:
                 east = u[0, ip, j] + u[0, ip, jm]
@@ -61,71 +63,40 @@ def predict(u: Field, nu: real, dt: real, inlet: int, conservative: int, out: Fi
 
 
 @wp.kernel
-def boundary(
-    u: Field,
-    markers: wp.array2d(dtype=real),
-    old: Body,
-    q: Body,
-    dt: real,
-    gain: real,
-    delta: Field,
-    impulse: Vector,
-    slip: wp.array2d(dtype=real),
-):
-    m, k = wp.tid()
-    # Freeze the predicted geometry across all constraint iterations.
-    x = markers[m, 0] - real(k) * real(0.5)
-    y = markers[m, 1] + old[0][0] + dt * old[0][1] - real(1 - k) * real(0.5)
-    error = ibm.sample_linear_periodic_y(u, k, x, y) - real(k) * q[0][1]
-    slip[m, k] = error
-    change = -gain * error
-    wp.atomic_add(impulse, k, -change)
-    ibm.spread_add_linear_periodic_y(delta, k, x, y, change)
-
-
-@wp.kernel
 def add(u: Field, delta: Field, out: Field):
     k, i, j = wp.tid()
     out[k, i, j] = u[k, i, j] + delta[k, i, j]
 
 
 @wp.kernel
-def react(q: Body, impulse: Vector, denom: real, h: real, out: Body):
-    dv = impulse[1] / denom
-    out[0] = q[0] + wp.vec2d(h * dv, dv)
+def divergence(u: Field, inlet: int, rhs: Scalar):
+    """Cell divergence for the predictor, with a zero normal difference at exit."""
+    i, j = wp.tid()
+    nx, ny = u.shape[1], u.shape[2]
+    dy = u[1, i, (j + 1) % ny] - u[1, i, j]
+    if inlet == 1 and i == nx - 1:
+        rhs[i, j] = dy
+    else:
+        rhs[i, j] = dy + (u[0, (i + 1) % nx, j] - u[0, i, j])
 
 
 @wp.kernel
-def move(q: Body, actions: Vector, index: int, dt: real, out: Body):
-    v = actions[index]
-    out[0] = wp.vec2d(q[0][0] + dt * v, v)
+def correct(u: Field, phi: Scalar, inlet: int, out: Field):
+    """Subtract the backward gradient of the pressure impulse; keep inlet u."""
+    k, i, j = wp.tid()
+    nx, ny = u.shape[1], u.shape[2]
+    if k == 0:
+        if inlet == 1 and i == 0:
+            out[k, i, j] = u[k, i, j]
+        else:
+            out[k, i, j] = u[k, i, j] - (phi[i, j] - phi[(i + nx - 1) % nx, j])
+    else:
+        out[k, i, j] = u[k, i, j] - (phi[i, j] - phi[i, (j + ny - 1) % ny])
 
 
 @wp.kernel
-def _advance(
-    q: wp.array(dtype=wp.vec2d),
-    actions: wp.array(dtype=wp.float64),
-    index: int,
-    m: wp.float64,
-    c: wp.float64,
-    k: wp.float64,
-    h: wp.float64,
-    out: wp.array(dtype=wp.vec2d),
-):
-    # Implicit midpoint: solve directly for the velocity at the half step.
-    y, v = q[0][0], q[0][1]
-    mid = (m * v + h * (actions[index] - k * y)) / (m + h * c + h * h * k)
-    out[0] = wp.vec2d(y + wp.float64(2.0) * h * mid, wp.float64(2.0) * mid - v)
-
-
-@wp.kernel
-def _objective(
-    q: wp.array(dtype=wp.vec2d), dt: wp.float64, cost: wp.array(dtype=wp.float64)
-):
-    wp.atomic_add(cost, 0, dt * q[0][0] * q[0][0])
-
-
-@wp.kernel
-def feedback(q: Body, gains: Vector, i: int, force: Vector):
-    """Smooth, unit-bounded damping force evaluated at the current state."""
-    force[0] = -wp.tanh(gains[i] * q[0][1])
+def outlet_velocity(u: Field, phi: Scalar, out: wp.array(dtype=real)):
+    """Normal exit face velocity from the unprojected field and pressure impulse."""
+    j = wp.tid()
+    i = u.shape[1] - 1
+    out[j] = u[0, i, j] + real(2.0) * phi[i, j]

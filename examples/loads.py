@@ -6,11 +6,10 @@ import json
 import numpy as np
 import warp as wp
 
-from warp_fsi import Solver
-from warp_fsi._projection import OutletProjection
+from warp_fsi import Solver, flow
 
 
-class _PressureProbe(OutletProjection):
+class _PressureProbe(flow.Projector):
     """Sum pressure increments for one step without changing the projection."""
 
     def solve(self, rhs):
@@ -47,7 +46,7 @@ def check(device, n=192, diameter=12, steps=4800, advection="advective"):
         n=n, diameter=diameter, device=device, dt=1.0, inlet=True, advection=advection
     )
     with s._scope():
-        probe = _PressureProbe(n, s.xp)
+        probe = _PressureProbe(n, device=s.device, inlet=True)
         # No pressure collection until the measured step.
         if steps > 1:
             s.rollout(np.zeros(steps - 1))

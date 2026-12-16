@@ -4,7 +4,6 @@ import numpy as np
 import pytest
 import warp as wp
 
-from warp_fsi import _kernels as reference
 from warp_fsi import ibm
 
 Real = wp.float64
@@ -110,7 +109,7 @@ def test_assembly_matches_reference(device):
     reaction = wp.zeros(2, dtype=Real, device=device)
     slip = wp.zeros_like(p)
     wp.launch(
-        reference.boundary,
+        ibm.transverse_correction,
         p.shape,
         inputs=[u, p, q, q, 0.0, float(gain.numpy()[0])],
         outputs=[du, reaction, slip],

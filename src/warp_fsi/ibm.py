@@ -12,6 +12,7 @@ import warp as wp
 __all__ = [
     "Grid2D",
     "grid2d",
+    "transverse_correction",
     "linear_weight",
     "mac_index",
     "valid_stencil",
@@ -176,3 +177,27 @@ def validate_mac2d(field, points, values, *, valid=None):
     )
     if any(left[1] > right[0] for left, right in zip(spans, spans[1:])):
         raise ValueError("Use non-overlapping buffers")
+
+
+@wp.kernel
+def transverse_correction(
+    u: _Field,
+    markers: wp.array2d(dtype=_Real),
+    old: wp.array(dtype=wp.vec2d),
+    q: wp.array(dtype=wp.vec2d),
+    dt: _Real,
+    gain: _Real,
+    delta: _Field,
+    impulse: wp.array(dtype=_Real),
+    slip: wp.array2d(dtype=_Real),
+):
+    """Frozen predicted geometry. Add fluid increments and opposite body impulse."""
+    m, k = wp.tid()
+    # Freeze the predicted geometry across all constraint iterations.
+    x = markers[m, 0] - _Real(k) * _Real(0.5)
+    y = markers[m, 1] + old[0][0] + dt * old[0][1] - _Real(1 - k) * _Real(0.5)
+    error = sample_linear_periodic_y(u, k, x, y) - _Real(k) * q[0][1]
+    slip[m, k] = error
+    change = -gain * error
+    wp.atomic_add(impulse, k, -change)
+    spread_add_linear_periodic_y(delta, k, x, y, change)

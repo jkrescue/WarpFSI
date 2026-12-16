@@ -1,18 +1,27 @@
 import numpy as np
 import pytest
+import warp as wp
 
-from warp_fsi import Solver
-from warp_fsi._projection import OutletProjection, Projection
+from warp_fsi import Solver, flow
 
 
-@pytest.mark.parametrize("scheme", [Projection, OutletProjection])
+@pytest.mark.parametrize("inlet", [False, True])
 @pytest.mark.parametrize("n", [31, 32])
-def test_transpose(scheme, n):
+def test_transpose(device, inlet, n):
     a, b = np.random.default_rng(120).normal(size=(2, 2, n, n))
-    op = scheme(n, np)
-    assert np.vdot(op.apply(a), b) == pytest.approx(
-        np.vdot(a, op.transpose(b)), abs=1.0e-10
-    )
+    with wp.ScopedDevice(device):
+        op = flow.Projector(n, inlet=inlet)
+        u = wp.array(a, dtype=wp.float64, requires_grad=True)
+        out = wp.empty_like(u)
+        rhs = wp.empty((n, n), dtype=wp.float64, requires_grad=True)
+        phi = wp.empty_like(rhs)
+        with wp.Tape() as tape:
+            op(u, out, rhs=rhs, phi=phi, tape=tape)
+        tape.backward(grads={out: wp.array(b, dtype=wp.float64)})
+        assert np.vdot(out.numpy(), b) == pytest.approx(
+            np.vdot(a, u.grad.numpy()), abs=1e-10
+        )
+        np.testing.assert_array_equal(a, u.numpy())
 
 
 def test_open_gradient(device):

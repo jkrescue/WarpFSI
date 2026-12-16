@@ -4,8 +4,7 @@ import numpy as np
 import pytest
 import warp as wp
 
-from warp_fsi import Solver
-from warp_fsi import _kernels as K
+from warp_fsi import Solver, flow
 
 
 @pytest.mark.parametrize("n", [31, 32])
@@ -14,7 +13,7 @@ def test_periodic_flux(device, n):
     s.reset(field=np.random.default_rng(175).normal(size=(2, n, n)))
     with s._scope():
         pred = wp.empty_like(s.u)
-        wp.launch(K.predict, s.u.shape, inputs=[s.u, 0.0, 1.0, 0, 1], outputs=[pred])
+        wp.launch(flow.predict, s.u.shape, inputs=[s.u, 0.0, 1.0, 0, 1], outputs=[pred])
         u = s.u.numpy()
         delta = pred.numpy() - u
     # Spatial operator only. Forward Euler has a separate O(dt^2) energy term.
@@ -122,7 +121,7 @@ def test_outlet_adjoint(device):
         def predict(field, grad=False):
             x = wp.array(field, dtype=wp.float64, requires_grad=grad)
             y = wp.empty_like(x, requires_grad=grad)
-            wp.launch(K.predict, x.shape, inputs=[x, s.nu, s.dt, 1, 1], outputs=[y])
+            wp.launch(flow.predict, x.shape, inputs=[x, s.nu, s.dt, 1, 1], outputs=[y])
             return x, y
 
         tape = wp.Tape()

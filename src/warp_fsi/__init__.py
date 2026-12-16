@@ -2,13 +2,13 @@
 
 from typing import TYPE_CHECKING
 
-from . import ibm
+from . import flow, ibm, structure
 
 if TYPE_CHECKING:
     from .case import Case
     from .solver import Solver, State
 
-__all__ = ["ibm", "Case", "Solver", "State"]
+__all__ = ["flow", "structure", "ibm", "Case", "Solver", "State"]
 
 
 def __getattr__(name):

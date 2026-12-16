@@ -1,14 +1,13 @@
 """Stateful MAC flow with an optional transversely moving cylinder."""
 
-from contextlib import contextmanager, nullcontext
+from contextlib import nullcontext
 from dataclasses import dataclass
 
 import numpy as np
 import warp as wp
 
-from . import _checkpoint
-from . import _kernels as K
-from ._projection import OutletProjection, Projection, divergence
+from . import _checkpoint, flow, ibm, structure
+from ._projection import divergence
 from .device import resolve
 
 
@@ -104,19 +103,15 @@ class Solver:
         self.nu = 0.1 * self.diameter / self.reynolds
         if mode != "oscillator" and dt * self.nu > 0.25:
             raise ValueError("Explicit diffusion stability limit exceeded")
-        self.xp = np
-        if self.device.is_cuda and mode != "oscillator":
-            try:
-                import cupy
-            except ImportError as exc:
-                raise ImportError(
-                    "CUDA flow requires the cu12 or cu13 extra. Use device='cpu' for NumPy."
-                ) from exc
-
-            self.xp = cupy
+        self.project = (
+            None
+            if mode == "oscillator"
+            else flow.Projector(n, device=self.device, inlet=inlet)
+        )
+        self.xp = self.project.xp if self.project else np
         with self._scope():
-            if mode != "oscillator":
-                self.project = (OutletProjection if inlet else Projection)(n, self.xp)
+            if self.project:
+                self._scratch = self._buffers()
                 self.count = round(np.pi * self.diameter / marker_spacing)
                 theta = (
                     (np.arange(self.count) + self.marker_phase) * 2 * np.pi / self.count
@@ -127,15 +122,24 @@ class Solver:
                 self.markers = wp.array(points, dtype=wp.float64)
         self.reset()
 
-    @contextmanager
     def _scope(self):
-        with wp.ScopedDevice(self.device):
-            if self.xp is np:
-                yield
-            else:
-                with self.xp.cuda.Device(self.device.ordinal):
-                    with self.xp.cuda.ExternalStream(wp.get_stream().cuda_stream):
-                        yield
+        return self.project.scope() if self.project else wp.ScopedDevice(self.device)
+
+    def _buffers(self):
+        return tuple(
+            wp.empty((self.n, self.n), dtype=wp.float64, requires_grad=True)
+            for _ in range(2)
+        )
+
+    def _project(self, u, tape, *, final=True):
+        out = wp.empty_like(u, requires_grad=tape is not None)
+        rhs, phi = self._scratch
+        self.project._launch(u, out, rhs, phi, tape, scratch=True)
+        if final and self.inlet:
+            self.project.outlet = (
+                self.project.view(u)[0, -1] + 2 * self.project.view(phi)[-1]
+            )
+        return out
 
     def reset(self, *, field=None):
         """Restore the initial body and an optional divergence-free MAC velocity."""
@@ -161,7 +165,7 @@ class Solver:
                     self.project.view(self.u)[0] = 0.1
                 else:
                     self.u = wp.array(field, dtype=wp.float64)
-                    self.u = self.project(self.u, None)
+                    self.u = self._project(self.u, None)
             self.impulses = []
             self.geometry = self.q
 
@@ -175,7 +179,7 @@ class Solver:
         impulse = wp.zeros(2, dtype=wp.float64, requires_grad=grad)
         slip = wp.empty((self.count, 2), dtype=wp.float64)
         wp.launch(
-            K.boundary,
+            ibm.transverse_correction,
             slip.shape,
             inputs=[
                 u,
@@ -197,20 +201,20 @@ class Solver:
         if self.dynamic:
             q = wp.empty_like(self.q, requires_grad=grad)
             wp.launch(
-                K._advance,
+                structure.advance,
                 1,
-                inputs=[self.q, a, i, self.mass, self.c, self.k, h],
+                inputs=[self.q, a, i, self.mass, self.c, self.k, self.dt],
                 outputs=[q],
             )
         elif self.mode == "prescribed":
             q = wp.empty_like(self.q)
-            wp.launch(K.move, 1, inputs=[self.q, a, i, self.dt], outputs=[q])
+            wp.launch(structure.move, 1, inputs=[self.q, a, i, self.dt], outputs=[q])
             self.geometry = q
         self.impulses = []
         if self.u is not None:
             pred = wp.empty_like(self.u, requires_grad=grad)
             wp.launch(
-                K.predict,
+                flow.predict,
                 pred.shape,
                 inputs=[
                     self.u,
@@ -221,21 +225,24 @@ class Solver:
                 ],
                 outputs=[pred],
             )
-            u = self.project(pred, tape)
+            u = self._project(pred, tape, final=not self.iters)
             denom = self.mass + h * self.c + h * h * self.k
             gain = np.pi * self.diameter / self.count
             if self.mode == "coupled":
                 gain /= 1 + gain * self.count / denom
-            for _ in range(self.iters):
+            for iteration in range(self.iters):
                 delta, impulse, _ = self._correction(u, q, gain, grad)
                 self.impulses.append(impulse)
                 corrected = wp.empty_like(u, requires_grad=grad)
-                wp.launch(K.add, u.shape, inputs=[u, delta], outputs=[corrected])
-                u = self.project(corrected, tape)
+                wp.launch(flow.add, u.shape, inputs=[u, delta], outputs=[corrected])
+                u = self._project(corrected, tape, final=iteration + 1 == self.iters)
                 if self.mode == "coupled":
                     updated = wp.empty_like(q, requires_grad=grad)
                     wp.launch(
-                        K.react, 1, inputs=[q, impulse, denom, h], outputs=[updated]
+                        structure.react,
+                        1,
+                        inputs=[q, impulse, self.mass, self.c, self.k, self.dt],
+                        outputs=[updated],
                     )
                     q = updated
             self.u = u
@@ -274,14 +281,21 @@ class Solver:
             for i in range(len(values)):
                 if feedback:
                     force = wp.empty(1, dtype=wp.float64, requires_grad=grad)
-                    wp.launch(K.feedback, 1, inputs=[self.q, a, i], outputs=[force])
+                    wp.launch(
+                        structure.feedback, 1, inputs=[self.q, a, i], outputs=[force]
+                    )
                     self._step(force, 0, tape)
                 else:
                     self._step(a, i, tape)
                 if observer is not None:
                     observer(self.index)
                 if self.dynamic or self.mode == "prescribed":
-                    wp.launch(K._objective, 1, inputs=[self.q, self.dt], outputs=[cost])
+                    wp.launch(
+                        structure.displacement_cost,
+                        1,
+                        inputs=[self.q, self.dt],
+                        outputs=[cost],
+                    )
         if grad:
             final = [self.q] if self.u is None else [self.q, self.u]
             tape.backward(loss=cost, grads=dict(zip(final, seed)) if seed else None)
