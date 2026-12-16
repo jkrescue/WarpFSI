@@ -8,7 +8,7 @@ import numpy as np
 
 import warp as wp
 import warp.ibm
-from warp.examples.ibm import example_cylinder, example_tandem
+from warp.examples.ibm import example_cylinder, example_mixer, example_tandem
 from warp.examples.ibm.example_damping import simulate
 from warp.examples.ibm.example_shape import evaluate
 from warp.tests.unittest_utils import add_function_test, get_test_devices
@@ -218,13 +218,13 @@ def test_disk_control(test, device):
 def test_cylinder_wake(test, device):
     if wp.get_device(device).is_cuda and importlib.util.find_spec("cupy") is None:
         test.skipTest("CuPy required for the CUDA FFT")
-    for ur in (None, 6.0):
+    for ur, domain, cubic in ((None, 16, False), (None, 24, True), (6.0, 16, False), (6.0, 24, True)):
         history, velocity, markers, pressure = example_cylinder.simulate(
-            device, diameter=8, duration=0.2, reduced_velocity=ur
+            device, diameter=8, duration=0.2, reduced_velocity=ur, domain=domain, cubic=cubic
         )
         test.assertEqual(history.shape, (6, 4))
         np.testing.assert_allclose(history[0], np.arange(1, 5) * 0.05)
-        np.testing.assert_allclose(np.linalg.norm(markers - [32, 64], axis=1), 4)
+        np.testing.assert_allclose(np.linalg.norm(markers - [2 * domain, 4 * domain], axis=1), 4)
         u, v = velocity
         divergence = np.diff(u, axis=0) + (np.roll(v, -1, axis=1) - v)[:-1]
         test.assertLess(np.abs(divergence).max(), 1e-10)
@@ -239,7 +239,54 @@ def test_cylinder_wake(test, device):
             test.assertGreater(np.abs(history[3]).max(), 0)
 
 
+def test_periodic_flow(test, device):
+    if wp.get_device(device).is_cuda and importlib.util.find_spec("cupy") is None:
+        test.skipTest("CuPy required for the CUDA FFT")
+    with wp.ScopedDevice(device):
+        initial = np.zeros((2, 32, 32))
+        initial[0] = 0.1
+        empty = np.empty((0, 2))
+        free = example_mixer.PeriodicFlow(initial, 0, 0.015)
+        free.step(empty, empty)
+        np.testing.assert_allclose(free.u.numpy(), initial, atol=1e-13)
+        screen = np.column_stack((np.full(16, 16.0), np.arange(8, 24) + 0.5))
+        flow = example_mixer.PeriodicFlow(initial, len(screen), 0.015)
+        impulse, slip = flow.step(screen, np.zeros_like(screen))
+        change = (flow.u.numpy() - initial).sum(axis=(1, 2))
+        np.testing.assert_allclose(change, impulse.sum(axis=0), atol=1e-12)
+        test.assertLess(change[0], 0)
+        test.assertLess(np.abs(slip).max(), 0.1)
+        with test.assertRaises(ValueError):
+            flow.step(empty, empty)
+    for baffled in (False, True):
+        history, frames = example_mixer.simulate(device, baffled=baffled, steps=2)
+        test.assertGreater(history[2, -1], 0)
+        (u, v), points = frames[-1]
+        test.assertEqual(len(points), 648 if baffled else 568)
+        div = np.roll(u, -1, axis=0) - u + np.roll(v, -1, axis=1) - v
+        np.testing.assert_allclose(div, 0, atol=1e-12)
+
+
 class TestIBM(unittest.TestCase):
+    def test_strip_momentum(self):
+        # A uniform acceleration balances a constant pressure gradient.
+        before = np.zeros((2, 12, 10))
+        after = before.copy()
+        after[0] = 0.125
+        pressure = np.broadcast_to(-0.25 * np.arange(12)[:, None], (12, 10))
+        force = example_cylinder.momentum_force
+        np.testing.assert_allclose(force(before, after, pressure, 0.01, 0.5, 2, 9), 0)
+        after[:, 5, 3] += [0.125, -0.25]
+        for left, right in ((2, 9), (4, 7)):
+            np.testing.assert_allclose(force(before, after, pressure, 0.01, 0.5, left, right), [-0.25, 0.5])
+        with self.assertRaises(ValueError):
+            force(before, after, pressure, 0.01, 0.5, 0, 9)
+
+    def test_cylinder_parameters(self):
+        for args in ({"domain": 8}, {"corrections": 0}, {"diameter": 8.5}):
+            with self.assertRaises(ValueError):
+                example_cylinder.simulate(**args)
+
     def test_frequency(self):
         t = np.arange(0, 60, 0.05)
         self.assertAlmostEqual(example_cylinder.peak_frequency(t, 3 + np.sin(t * np.pi / 3)), 1 / 6)
@@ -264,6 +311,7 @@ class TestIBM(unittest.TestCase):
 
 
 devices = get_test_devices()
+add_function_test(TestIBM, "test_periodic_flow", test_periodic_flow, devices=devices)
 add_function_test(TestIBM, "test_cylinder_wake", test_cylinder_wake, devices=devices)
 add_function_test(TestIBM, "test_disk_control", test_disk_control, devices=devices)
 add_function_test(TestIBM, "test_projection_buffers", test_projection_buffers, devices=devices)

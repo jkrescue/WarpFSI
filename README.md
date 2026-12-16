@@ -2,14 +2,14 @@
 
 [![Warp](https://img.shields.io/badge/Warp-1.21.0.dev0-548000?style=flat-square&logo=nvidia&logoColor=white)](VERSION.md)
 [![Python](https://img.shields.io/badge/Python-3.11%2B-326b9b?style=flat-square&logo=python&logoColor=white)](pyproject.toml)
-[![Jupyter](https://img.shields.io/badge/Jupyter-8%20recipes-cc5116?style=flat-square&logo=jupyter&logoColor=white)](#gpu-recipes)
+[![Jupyter](https://img.shields.io/badge/Jupyter-10%20recipes-cc5116?style=flat-square&logo=jupyter&logoColor=white)](#gpu-recipes)
 [![License](https://img.shields.io/badge/License-Apache%202.0-3768a6?style=flat-square)](LICENSE.md)
 
 [Installation](#build) · [Quickstart](#quickstart) · [Fluid–structure interaction](#fluid-structure-interaction) · [Notebooks](#gpu-recipes) · [Examples](#running-examples) · [API](#api-guide) · [中文研究说明](recipes/README.md)
 
-[![Two immersed hydrofoils with prescribed heave and pitch. Dots mark the moving boundaries. Colors show signed vorticity.](recipes/assets/tandem.gif)](recipes/05_tandem.ipynb)
+[![Two immersed hydrofoils with prescribed heave and pitch. Dots mark the moving boundaries. Colors show signed vorticity.](recipes/assets/tandem.gif)](recipes/05_tandem_foil_phase_and_wake_interference.ipynb)
 
-**Tandem hydrofoils** · Re = 200 · 90° phase lag · [Reproduce the animation](recipes/05_tandem.ipynb)
+**Tandem hydrofoils** · Re = 200 · 90° phase lag · [Reproduce the animation](recipes/05_tandem_foil_phase_and_wake_interference.ipynb)
 
 This research build of [NVIDIA Warp](https://github.com/NVIDIA/warp/tree/40a8800023bc5cdd142bbaabe9dec658d2de853c) adds the immersed boundary method (IBM) for 2D flow and fluid–structure interaction. Compose `warp.ibm` kernels with `wp.launch` and differentiate coupled steps with `wp.Tape`.
 
@@ -33,7 +33,7 @@ uv pip install -e .
 python -m unittest warp.tests.test_ibm
 ```
 
-- **Linux ARM64** · Tested on GB10 with CUDA 13.0. Use this checkout for all eight recipes. The [previous wheel](https://github.com/jkrescue/WarpFSI/releases/tag/ibm-2026.12.1) predates the disk example.
+- **Linux ARM64** · Tested on GB10 with CUDA 13.0. Use this checkout for all ten recipes. The [previous wheel](https://github.com/jkrescue/WarpFSI/releases/tag/ibm-2026.12.1) predates the disk example.
 - **Linux x86-64** · Build on the target machine using the same commands. Hardware validation is pending.
 - **CPU only** · Replace the build command with `uv run build_lib.py --no-cuda` and use `--device cpu` for the simulation scripts.
 
@@ -68,13 +68,13 @@ with wp.ScopedDevice("cuda:0"):
     print("Gain derivative", gain.grad.numpy())  # [-2.]
 ```
 
-The all-ones seed gives every face equal weight. The interpolation weights sum to one, so the total is `-2 * gain`. This example stops before pressure projection. [Notebook 01](recipes/01_transfer.ipynb) adds a custom wall law inside a Warp kernel and checks its derivative with central differences.
+The all-ones seed gives every face equal weight. The interpolation weights sum to one, so the total is `-2 * gain`. This example stops before pressure projection. [Notebook 01](recipes/01_marker_transfer_and_gain_gradient.ipynb) adds a custom wall law inside a Warp kernel and checks its derivative with central differences.
 
 ## Fluid-structure interaction
 
 **Can a lateral force and a torque reduce disk vibration?** The disk moves in x and y and rotates against a torsional spring. IBM transfers fluid impulses to all three coordinates. The objective combines lateral displacement, rim travel and actuator effort.
 
-[![Disk motion and the normal and tangential wall directions](recipes/assets/disk.png)](recipes/07_damping.ipynb)
+[![Disk motion and the normal and tangential wall directions](recipes/assets/disk.png)](recipes/07_disk_force_and_torque_control.ipynb)
 
 Run this independent example after installation. It uses the [disk recipe](warp/examples/ibm/example_damping.py) to assemble `wp.ibm.advance_coupled` and record the trajectory on a Warp tape.
 
@@ -94,29 +94,35 @@ active = simulate(plan, control)
 print(f"Cost {passive.cost:.4f} -> {active.cost:.4f}")
 ```
 
-The 96-step GB10 run gives approximately `3.2637 -> 2.1313`. The input acts on the support. The positions and velocities are solved at every step. [Notebook 07](recipes/07_damping.ipynb) compares zero and finite coupling, checks wall slip and torque, and replays the controls at half the time step.
+The 96-step GB10 run gives approximately `3.2637 -> 2.1313`. The input acts on the support. The positions and velocities are solved at every step. [Notebook 07](recipes/07_disk_force_and_torque_control.ipynb) compares zero and finite coupling, checks wall slip and torque, and replays the controls at half the time step.
 
 ## GPU recipes
 
-Launch JupyterLab from the checkout. Open any notebook in [`recipes/`](recipes/) with the current Python kernel and run all cells. Each starts independently on `cuda:0`. Start with 01 for the operators, 02 for a full flow calculation, or 04 for two-way coupling. Recipes 02, 04 and 05 each run several long simulations. Allow several minutes and at least 600 MiB of temporary space for the foil comparison.
+Launch JupyterLab from the checkout. Open any notebook in [`recipes/`](recipes/) with the current Python kernel and run all cells. Each starts independently on `cuda:0`. Allow several minutes for the wake studies and at least 600 MiB of temporary space for the foil comparison. The extended grid study in 02 adds seven long runs.
+
+- **Complex flows** · [Vortex impact on a slotted screen](recipes/09_vortex_impact_on_slotted_screen.ipynb) and [baffled tank startup](recipes/10_baffled_tank_rotor_work_and_swirl.ipynb) use a periodic box and prescribed walls. Both are forward studies.
+- **Two-way coupling** · [Spring-mounted cylinder](recipes/04_cylinder_vibration_and_wake_frequency.ipynb) lets the wake drive the body.
+- **Differentiable design** · [Shape optimization](recipes/06_ellipse_vibration_shape_optimization.ipynb), [actuation](recipes/07_disk_force_and_torque_control.ipynb) and [parameter inference](recipes/08_identify_stiffness_viscosity_and_inflow.ipynb) differentiate the coupled response.
 
 ```bash
 uv pip install jupyterlab ipykernel matplotlib
-# Recipes 02–05 use the FFT pressure backend. Use cupy-cuda12x for CUDA 12.
+# Recipes 02–05 and 09–10 use the FFT pressure backend. Use cupy-cuda12x for CUDA 12.
 uv pip install cupy-cuda13x
 python -m jupyterlab
 ```
 
 | Notebook | IBM calculation | Check |
 |---|---|---|
-| [<img src="recipes/assets/transfer.png" width="265" alt="Marker transfer">](recipes/01_transfer.ipynb)<br>[01 · Marker transfer](recipes/01_transfer.ipynb) | Move a marker across staggered faces | Check work conservation, interpolation error and the gain derivative |
-| [<img src="recipes/assets/cylinder.png" width="265" alt="Cylinder wake">](recipes/02_cylinder.ipynb)<br>[02 · Cylinder wake](recipes/02_cylinder.ipynb) | Compute drag, lift and shedding at Re = 100 | Compare with published values and vary grid and time step |
-| [<img src="recipes/assets/airfoil.png" width="265" alt="Oscillating airfoil">](recipes/03_airfoil.ipynb)<br>[03 · Oscillating airfoil](recipes/03_airfoil.ipynb) | Prescribe heave and pitch of a NACA 0018 section | Check wall velocity, resolve slip and inspect phase-dependent reaction |
-| [<img src="recipes/assets/viv.png" width="265" alt="Vortex-induced vibration">](recipes/04_viv.ipynb)<br>[04 · Vortex-induced vibration](recipes/04_viv.ipynb) | Release a spring-mounted cylinder at three reduced velocities | Compare displacement and wake frequency with dry support frequency |
-| [<img src="recipes/assets/foils.png" width="265" alt="Tandem hydrofoils">](recipes/05_tandem.ipynb)<br>[05 · Tandem hydrofoils](recipes/05_tandem.ipynb) | Simulate two moving walls in a common wake | Compare phase-aligned reactions for 0° and 90° lag |
-| [<img src="recipes/assets/ellipse.png" width="265" alt="Shape optimization">](recipes/06_shape.ipynb)<br>[06 · Shape optimization](recipes/06_shape.ipynb) | Reduce squared motion at fixed area | Verify the constrained derivative and vary marker density |
-| [<img src="recipes/assets/disk.png" width="265" alt="Active vibration control">](recipes/07_damping.ipynb)<br>[07 · Active vibration control](recipes/07_damping.ipynb) | Control translation and spin through force and torque | Measure normal and tangential slip and replay at half the time step |
-| [<img src="recipes/assets/inverse.png" width="265" alt="Parameter recovery">](recipes/08_identify.ipynb)<br>[08 · Parameter recovery](recipes/08_identify.ipynb) | Fit stiffness, viscosity and inflow to synthetic data | Compare checkpointing and full recording, then perturb observations |
+| [<img src="recipes/assets/transfer.png" width="265" alt="Marker transfer">](recipes/01_marker_transfer_and_gain_gradient.ipynb)<br>[01 · Marker transfer and gain gradients](recipes/01_marker_transfer_and_gain_gradient.ipynb) | Move a marker across staggered faces | Check work conservation, interpolation error and the gain derivative |
+| [<img src="recipes/assets/cylinder.png" width="265" alt="Cylinder wake">](recipes/02_cylinder_drag_and_vortex_shedding.ipynb)<br>[02 · Cylinder drag and vortex shedding](recipes/02_cylinder_drag_and_vortex_shedding.ipynb) | Compute drag, lift and shedding at Re = 100 | Compare with published values and vary grid and time step |
+| [<img src="recipes/assets/airfoil.png" width="265" alt="Oscillating airfoil">](recipes/03_naca0018_pitch_heave_and_loads.ipynb)<br>[03 · Pitch, heave and foil loads](recipes/03_naca0018_pitch_heave_and_loads.ipynb) | Prescribe heave and pitch of a NACA 0018 section | Check wall velocity, resolve slip and inspect phase-dependent reaction |
+| [<img src="recipes/assets/viv.png" width="265" alt="Vortex-induced vibration">](recipes/04_cylinder_vibration_and_wake_frequency.ipynb)<br>[04 · Vibration and wake synchronization](recipes/04_cylinder_vibration_and_wake_frequency.ipynb) | Release a spring-mounted cylinder at three reduced velocities | Compare displacement and wake frequency with dry support frequency |
+| [<img src="recipes/assets/foils.png" width="265" alt="Tandem hydrofoils">](recipes/05_tandem_foil_phase_and_wake_interference.ipynb)<br>[05 · Tandem foil wake interference](recipes/05_tandem_foil_phase_and_wake_interference.ipynb) | Simulate two moving walls in a common wake | Compare phase-aligned reactions for 0° and 90° lag |
+| [<img src="recipes/assets/ellipse.png" width="265" alt="Shape optimization">](recipes/06_ellipse_vibration_shape_optimization.ipynb)<br>[06 · Shape optimization for vibration reduction](recipes/06_ellipse_vibration_shape_optimization.ipynb) | Reduce squared motion at fixed area | Verify the constrained derivative and vary marker density |
+| [<img src="recipes/assets/disk.png" width="265" alt="Active vibration control">](recipes/07_disk_force_and_torque_control.ipynb)<br>[07 · Disk force and torque control](recipes/07_disk_force_and_torque_control.ipynb) | Control translation and spin through force and torque | Measure normal and tangential slip and replay at half the time step |
+| [<img src="recipes/assets/inverse.png" width="265" alt="Parameter recovery">](recipes/08_identify_stiffness_viscosity_and_inflow.ipynb)<br>[08 · Joint parameter identification](recipes/08_identify_stiffness_viscosity_and_inflow.ipynb) | Fit stiffness, viscosity and inflow to synthetic data | Compare checkpointing and full recording, then perturb observations |
+| [<img src="recipes/assets/screen.png" width="265" alt="Vortex impact">](recipes/09_vortex_impact_on_slotted_screen.ipynb)<br>[09 · Vortex impact on a slotted screen](recipes/09_vortex_impact_on_slotted_screen.ipynb) | Compare a free dipole, a solid barrier and an opening | Balance screen impulse against fluid momentum and track downstream enstrophy |
+| [<img src="recipes/assets/mixer.png" width="265" alt="Stirred tank">](recipes/10_baffled_tank_rotor_work_and_swirl.ipynb)<br>[10 · Rotor work and tank swirl](recipes/10_baffled_tank_rotor_work_and_swirl.ipynb) | Start a paddle inside smooth and baffled vessels | Check torque against wall power and compare annular rotation |
 
 ## Running examples
 
@@ -125,8 +131,9 @@ From the checkout, run any simulation below. The first two commands form a pair.
 ```bash
 python -m warp.examples.ibm.example_tandem runs/tandem --device cuda:0
 python -m warp.examples.ibm.plot_tandem runs/tandem runs/tandem.gif
-python -m warp.examples.ibm.example_cylinder --device cuda:0
+python -m warp.examples.ibm.example_cylinder --device cuda:0 --domain 32 --cubic
 python -m warp.examples.ibm.example_cylinder --device cuda:0 --reduced-velocity 6
+python -m warp.examples.ibm.example_mixer --device cuda:0
 python -m warp.examples.ibm.example_identify --device cuda:0
 python -m warp.examples.ibm.example_shape --device cuda:0
 python -m warp.examples.ibm.example_damping --device cuda:0

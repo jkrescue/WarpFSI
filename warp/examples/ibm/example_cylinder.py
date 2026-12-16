@@ -34,12 +34,39 @@ def peak_frequency(time, signal):
     return 1 / np.mean(np.diff(crossings))
 
 
-def simulate(device="cuda:0", *, diameter=16, dt=1.0, duration=120, reduced_velocity=None):
+def momentum_force(before, after, pressure, viscosity, dt, left, right):
+    """Fluid reaction from the conservative MAC momentum budget across an x strip.
+
+    The strip [left, right) must enclose all spread impulses and exclude the
+    inlet and outlet. Periodic y fluxes cancel. Pressure is the sum of all
+    projection potentials on the step divided by dt.
+    """
+    if not 0 < left < right < before.shape[1] - 1:
+        raise ValueError("Momentum strip must be inside the domain")
+    u, v = before
+
+    def flux(i):
+        # Positive x fluxes at the west faces of the two momentum cells.
+        xx = (0.5 * (u[i - 1] + u[i])) ** 2 + pressure[i - 1]
+        xy = 0.25 * (v[i - 1] + v[i]) * (u[i] + np.roll(u[i], 1))
+        diffusion = viscosity * (before[:, i] - before[:, i - 1])
+        return (np.stack((xx, xy)) - diffusion).sum(axis=1)
+
+    storage = (after[:, left:right] - before[:, left:right]).sum(axis=(1, 2)) / dt
+    return flux(left) - flux(right) - storage
+
+
+def simulate(
+    device="cuda:0", *, diameter=16, dt=1.0, duration=120, reduced_velocity=None, domain=16, cubic=False, corrections=4
+):
     """Compute a fixed or transversely supported cylinder wake.
 
     Return history rows (tU/D, drag coefficient, lift coefficient, y/D,
     probe v/U, RMS slip/U), final MAC velocities, reference markers and
     final pressure. For a moving cylinder drag is NaN and pressure is None.
+    The square has side length domain times diameter. The center is one
+    quarter of the way downstream. Use cubic=True for matched cubic transfer.
+    The final fixed-body load is checked against a separate momentum budget.
     """
     if (
         type(diameter) is not int
@@ -50,8 +77,12 @@ def simulate(device="cuda:0", *, diameter=16, dt=1.0, duration=120, reduced_velo
         or (reduced_velocity is not None and (not np.isfinite(reduced_velocity) or reduced_velocity <= 0))
     ):
         raise ValueError("Expected D >= 8 and positive time scales and reduced velocity")
-    n = 16 * diameter
-    center = np.array([4 * diameter, n / 2])
+    if type(domain) is not int or domain < 12 or type(corrections) is not int or corrections < 1:
+        raise ValueError("Expected a domain of at least 12 diameters and positive correction count")
+    n = domain * diameter
+    gather = wp.ibm.gather_mac2d_cubic if cubic else wp.ibm.gather_mac2d
+    scatter = wp.ibm.scatter_add_mac2d_cubic if cubic else wp.ibm.scatter_add_mac2d
+    center = np.array([n // 4, n / 2])
     count = round(np.pi * diameter)
     angle = np.arange(count) * (2 * np.pi / count)
     surface = center + diameter / 2 * np.column_stack((np.cos(angle), np.sin(angle)))
@@ -62,7 +93,8 @@ def simulate(device="cuda:0", *, diameter=16, dt=1.0, duration=120, reduced_velo
     initial = np.zeros((2, n, n))
     initial[0] = SPEED
     i, j = np.ogrid[:n, :n]
-    initial[1] = 0.01 * SPEED * np.exp(-((i - 5 * diameter) ** 2 + (j - n / 2) ** 2) / diameter**2)
+    initial[1] = 0.01 * SPEED * np.exp(-((i - (center[0] + diameter)) ** 2 + (j - n / 2) ** 2) / diameter**2)
+    probe_x = n // 4 + 3 * diameter
     history = []
     pressure = None
     viscosity = SPEED * diameter / RE
@@ -93,19 +125,21 @@ def simulate(device="cuda:0", *, diameter=16, dt=1.0, duration=120, reduced_velo
         for step in range(steps):
             record = (step + 1) % stride == 0 or step + 1 == steps
             if reduced_velocity is None:
+                if step == steps - 1:
+                    before = u.numpy().copy()
                 wp.launch(wp.ibm.predict_velocity, u.shape, [u, viscosity, dt, 1, 1], [tmp])
                 plan(tmp, u, rhs=rhs, phi=phi)
                 if step == steps - 1:
                     pressure = phi.numpy().copy() / dt
                 if record:
                     total = np.zeros(2)
-                for _ in range(4):
-                    wp.launch(wp.ibm.gather_mac2d, markers.shape, [u, markers, grid], [sampled])
+                for _ in range(corrections):
+                    wp.launch(gather, markers.shape, [u, markers, grid], [sampled])
                     wp.launch(wp.ibm.compute_direct_forcing, markers.shape, [sampled, target, gain], [impulse])
                     if record:
                         total -= impulse.numpy().sum(axis=0)
                     delta.zero_()
-                    wp.launch(wp.ibm.scatter_add_mac2d, markers.shape, [markers, impulse, grid], [delta, valid])
+                    wp.launch(scatter, markers.shape, [markers, impulse, grid], [delta, valid])
                     wp.launch(wp.ibm.add_velocity_increment, u.shape, [u, delta], [tmp])
                     plan(tmp, u, rhs=rhs, phi=phi)
                     if step == steps - 1:
@@ -119,7 +153,7 @@ def simulate(device="cuda:0", *, diameter=16, dt=1.0, duration=120, reduced_velo
             else:
                 old = q
                 u, q = wp.ibm.advance_coupled(
-                    plan, u, q, markers, forces, step, support, nu, gain, dt, iters=4, cubic=False
+                    plan, u, q, markers, forces, step, support, nu, gain, dt, iters=corrections, cubic=cubic
                 )
                 if record:
                     y0, v0 = old.numpy()[0]
@@ -130,24 +164,35 @@ def simulate(device="cuda:0", *, diameter=16, dt=1.0, duration=120, reduced_velo
                     points = moving
                     target.assign(np.broadcast_to([0.0, v], surface.shape).copy())
             if record:
-                wp.launch(wp.ibm.gather_mac2d, points.shape, [u, points, grid], [sampled])
+                wp.launch(gather, points.shape, [u, points, grid], [sampled])
                 slip = np.sqrt(np.mean(np.sum((sampled.numpy() - target.numpy()) ** 2, axis=1))) / SPEED
                 if not np.isfinite(slip):
                     raise ArithmeticError(f"Invalid velocity at step {step}")
                 scale = 0.5 * SPEED**2 * diameter
-                probe = u[1, 7 * diameter : 7 * diameter + 1, n // 2 : n // 2 + 1].numpy().item()
+                probe = u[1, probe_x : probe_x + 1, n // 2 : n // 2 + 1].numpy().item()
                 history.append(
                     ((step + 1) * dt * SPEED / diameter, drag / scale, lift / scale, y / diameter, probe / SPEED, slip)
                 )
-        return np.array(history).T, u.numpy().copy(), surface, pressure
+        field = u.numpy().copy()
+        if reduced_velocity is None:
+            left, right = n // 4 - diameter, n // 4 + diameter
+            balance = momentum_force(before, field, pressure, viscosity, dt, left, right)
+            if not np.allclose(balance, [drag, lift], rtol=1e-8, atol=1e-10):
+                raise ArithmeticError(f"Momentum imbalance: strip {balance}, markers {[drag, lift]}")
+        return np.array(history).T, field, surface, pressure
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--device", default="cuda:0")
     parser.add_argument("--reduced-velocity", type=float)
+    parser.add_argument("--diameter", type=int, default=16, help="Grid cells across the cylinder")
+    parser.add_argument("--domain", type=int, default=16, help="Box width in diameters")
+    parser.add_argument("--dt", type=float, default=1.0)
+    parser.add_argument("--corrections", type=int, default=4)
+    parser.add_argument("--cubic", action="store_true", help="Pair cubic interpolation and spreading")
     args = parser.parse_args()
-    data, _, _, _ = simulate(args.device, reduced_velocity=args.reduced_velocity)
+    data, _, _, _ = simulate(**vars(args))
     t, cd, cl, y, probe, slip = data[:, data[0] > 60]
     print("Wake frequency fD/U", peak_frequency(t, probe), "RMS slip/U", np.sqrt(np.mean(slip**2)))
     print(
