@@ -74,5 +74,5 @@ if __name__ == "__main__":
     else:
         wp.config.quiet = True
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--device", default="auto")
+    p.add_argument("--device", default="cuda:0")
     print(json.dumps(optimize(p.parse_args().device), indent=2))

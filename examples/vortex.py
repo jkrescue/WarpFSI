@@ -29,6 +29,6 @@ if __name__ == "__main__":
     parser.add_argument(
         "--advection", choices=["advective", "conservative"], default="advective"
     )
-    parser.add_argument("--device", default="auto")
+    parser.add_argument("--device", default="cuda:0")
     args = parser.parse_args()
     print(json.dumps({n: decay(n, args.device, args.advection) for n in (32, 64, 128)}))

@@ -190,7 +190,7 @@ if __name__ == "__main__":
     p.add_argument(
         "--advection", choices=["advective", "conservative"], default="advective"
     )
-    p.add_argument("--device", default="auto")
+    p.add_argument("--device", default="cuda:0")
     p.add_argument("--steps", default=4800, type=int)
     if hasattr(wp.config, "log_level"):
         wp.config.log_level = wp.LOG_WARNING

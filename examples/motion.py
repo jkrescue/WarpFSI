@@ -87,7 +87,7 @@ if __name__ == "__main__":
     p.add_argument("--interpolation", choices=["linear", "cubic"], default="linear")
     p.add_argument("--probe", action="store_true")
     p.add_argument("--spacing", type=float, default=1.5)
-    p.add_argument("--device", default="auto")
+    p.add_argument("--device", default="cuda:0")
     p.add_argument("--cycles", type=int, default=14)
     p.add_argument("--iters", type=int, default=6)
     p.add_argument("--ur", type=float, default=6.0)

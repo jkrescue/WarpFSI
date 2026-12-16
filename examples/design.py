@@ -27,7 +27,7 @@ def mismatch(
 
 
 def identify(
-    device="cpu", backend="warp", iterations=14, interval=None, fit_inlet=False
+    device="cuda:0", backend="warp", iterations=14, interval=None, fit_inlet=False
 ):
     """Fit positive parameters in log coordinates with backtracking."""
     n, radius, dt, steps = 32, 4.0, 0.5, 24
@@ -177,7 +177,7 @@ def spring_error(q: structure.Body, target: wp.float64, loss: structure.Vector):
     loss[0] = d * d
 
 
-def analytic_inverse(case, device="cpu", interval=None, steps=32):
+def analytic_inverse(case, device="cuda:0", interval=None, steps=32):
     """Fit a discrete model to a continuum observation with known discretization bias."""
     if case not in ("fluid", "solid") or type(steps) is not int or steps < 8:
         raise ValueError("Expected fluid or solid and at least eight steps")
@@ -263,7 +263,7 @@ def analytic_inverse(case, device="cpu", interval=None, steps=32):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--device", default="cpu")
+    parser.add_argument("--device", default="cuda:0")
     parser.add_argument("--backend", choices=("warp", "fft"), default="warp")
     parser.add_argument(
         "--interval",

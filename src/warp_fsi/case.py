@@ -163,7 +163,7 @@ class Case:
         with Path(path).open("x", encoding="utf8") as stream:
             stream.write(data)
 
-    def run(self, output, *, device="cpu", restart=None):
+    def run(self, output, *, device="cuda:0", restart=None):
         """Write a new run directory only on success. Costs and gradients span this window."""
         target = Path(output)
         if target.exists() or target.is_symlink():

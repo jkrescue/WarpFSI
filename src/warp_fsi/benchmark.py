@@ -14,7 +14,7 @@ from .device import resolve
 from .solver import Solver
 
 
-def run(n=96, steps=30, iters=6, device="auto"):
+def run(n=96, steps=30, iters=6, device="cuda:0"):
     if type(steps) is not int or steps < 1:
         raise ValueError("steps must be positive")
     model = Solver(device=device, n=n, iters=iters)
@@ -38,7 +38,7 @@ def run(n=96, steps=30, iters=6, device="auto"):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--device", default="auto")
+    parser.add_argument("--device", default="cuda:0")
     parser.add_argument("--n", type=int, default=96)
     parser.add_argument("--steps", type=int, default=30)
     parser.add_argument("--iters", type=int, default=6)

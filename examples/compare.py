@@ -52,7 +52,7 @@ if __name__ == "__main__":
     p.add_argument(
         "--advection", choices=["advective", "conservative"], default="advective"
     )
-    p.add_argument("--device", default="auto")
+    p.add_argument("--device", default="cuda:0")
     for k, v in dict(n=96, steps=128, interval=8, repeats=5).items():
         p.add_argument("--" + k, type=int, default=v)
     print(json.dumps(compare(**vars(p.parse_args())), allow_nan=False, indent=2))

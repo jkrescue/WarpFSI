@@ -48,7 +48,7 @@ class Solver:
         self,
         *,
         mode="fixed",
-        device="auto",
+        device="cuda:0",
         n=96,
         diameter=None,
         reynolds=40.0,

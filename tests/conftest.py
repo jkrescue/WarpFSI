@@ -4,7 +4,7 @@ from warp_fsi.device import resolve
 
 
 def pytest_addoption(parser):
-    parser.addoption("--device", default="cpu")
+    parser.addoption("--device", default="cuda:0")
     parser.addoption(
         "--long-cases",
         action="store_true",

@@ -318,7 +318,7 @@ def spin(device):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--device", default="auto")
+    p.add_argument("--device", default="cuda:0")
     p.add_argument(
         "--level",
         choices=["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "all"],

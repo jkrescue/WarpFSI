@@ -5,3 +5,8 @@ __pycache__/
 .ruff_cache/
 build/
 dist/
+
+/runs/
+/planar.json
+/spin.json
+.ipynb_checkpoints/

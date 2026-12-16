@@ -1,6 +1,8 @@
 # WarpFSI｜基于 Warp 的流体、结构与流固耦合正向计算及优化
 
-香港理工大学合作项目预研 · 2026 年 12 月 · WarpFSI 0.13.0
+香港理工大学合作项目预研 · 2026 年 12 月 · WarpFSI 0.14.0
+
+[交互算例](examples/notebooks)与[命令行步骤](examples/README.md)共用求解器和算例实现。在仓库根目录执行 `python -m pip install -e '.[cu13,notebook]'` 和 `python -m jupyterlab`。CUDA 12 环境将 `cu13` 换为 `cu12`。默认使用第一张可见 GPU（`cuda:0`）。
 
 ## 验证范围
 
@@ -220,7 +222,7 @@ Uᵣ=8 时，早期顺流信号加 Hann 窗后的非零频谱峰为 0.0417，与
 
 [转动测试](tests/test_rotation.py) 覆盖交错网格冲量矩平衡、刚体速度场插值、反向自转的镜像响应、外力矩与反馈梯度。这里的力矩取标记点反冲量矩除以时间步，包含圆柱内部流体的影响。惯量为模型输入，尚未通过独立实验标定外部水动力矩。
 
-## Warp 原生扩展 · 0.13.0
+## Warp 原生扩展 · 0.14.0
 
 [双轴组装示例](examples/compose.py) 直接调用 `structure.advance_xy`、`ibm.translation_correction` 和 `structure.react_xy`。结构状态为两个 `wp.vec2d`，依次存放 (x, vx) 和 (y, vy)。三次插值对应 `ibm.translation_correction_cubic`。
 
@@ -228,13 +230,13 @@ Uᵣ=8 时，早期顺流信号加 Hann 窗后的非零频谱峰为 0.0417，与
 
 圆柱自转取 `axes="xyr"`，追加 (θ, ω) 状态和力矩输入。正转动惯量 `inertia` 必填，扭转刚度 `torsion` 和角阻尼 `angular_damping` 默认为零。圆周积分点随圆心平移，角位置固定。壁面速度增加 ω(−rᵧ, rₓ)。参考代价以单位权重加入 θ²，量纲和控制目标不同的应用可直接通过 Warp 自定义损失。
 
-[安装包](https://github.com/jkrescue/WarpFSI/releases/tag/v0.13.0) · [原生算子源码](src/warp_fsi/ibm.py) · [完整运行示例](README.md)
+[安装包](https://github.com/jkrescue/WarpFSI/releases/tag/v0.14.0) · [原生算子源码](src/warp_fsi/ibm.py) · [完整运行示例](README.md)
 
 现有 Warp 工程可以仅使用插值权重、在自定义内核中融合采样与回传，或分步启动各算子。应用管理网格、状态、执行流、时间推进和损失函数。导入 `from warp_fsi import ibm` 不会初始化参考求解器或引入 CuPy 和 HydroGym。CPU 与 GPU 均可用基础安装包执行 IBM 算子。参考求解器的 CUDA 压力投影另需 CuPy。
 
 ### 现有工程的接入点
 
-| 用户已有的工程 | 0.13.0 可复用的部分 | 用户保留的决定权 |
+| 用户已有的工程 | 0.14.0 可复用的部分 | 用户保留的决定权 |
 |---|---|---|
 | 自写 Warp 流体内核 | 权重、邻域、单点采样与原子累加 | 数据布局、线程分工、边界和融合方式 |
 | 已有压力投影法求解器 | 从网格到标记点的插值、从标记点到网格的回传 | 对流、扩散、压力边界、投影及迭代收敛 |

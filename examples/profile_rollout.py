@@ -100,7 +100,7 @@ if __name__ == "__main__":
     p.add_argument(
         "--advection", choices=["advective", "conservative"], default="advective"
     )
-    p.add_argument("--device", default="auto")
+    p.add_argument("--device", default="cuda:0")
     p.add_argument(
         "--shape",
         action="store_true",

@@ -1,12 +1,14 @@
 """A differentiable cylinder trajectory assembled entirely with public operators."""
 
+import argparse
+
 import numpy as np
 import warp as wp
 
 from warp_fsi import flow, ibm, structure
 
 
-def trajectory(actions, *, device="cpu", inlet=True, backend="warp", axes="y"):
+def trajectory(actions, *, device="cuda:0", inlet=True, backend="warp", axes="y"):
     actions = np.asarray(actions, dtype=float)
     planar = axes == "xy"
     if (
@@ -94,5 +96,8 @@ def trajectory(actions, *, device="cpu", inlet=True, backend="warp", axes="y"):
 
 
 if __name__ == "__main__":
-    state, _, cost, gradient = trajectory([0.1, -0.2, 0.05])
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--device", default="cuda:0")
+    args = parser.parse_args()
+    state, _, cost, gradient = trajectory([0.1, -0.2, 0.05], device=args.device)
     print(state, cost, gradient)

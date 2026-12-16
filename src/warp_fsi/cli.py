@@ -71,7 +71,7 @@ def main(argv=None):
     verify = commands.add_parser("check", help="test cost, gradient and divergence")
     for sub in (run, verify):
         sub.add_argument(
-            "--device", default="cpu", help="cpu (default), cuda:N or auto"
+            "--device", default="cuda:0", help="cuda:0 (default), cuda:N, cpu or auto"
         )
     commands.add_parser("benchmark", help="time the periodic cylinder regression")
     try:

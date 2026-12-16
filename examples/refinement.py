@@ -71,7 +71,7 @@ def projection(n, device):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("--device", default="cpu")
+    parser.add_argument("--device", default="cuda:0")
     parser.add_argument("--steps", type=int, default=4800)
     args = parser.parse_args()
     if hasattr(wp.config, "log_level"):

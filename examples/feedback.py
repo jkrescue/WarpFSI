@@ -78,7 +78,7 @@ if __name__ == "__main__":
     p.add_argument(
         "--advection", choices=["advective", "conservative"], default="advective"
     )
-    p.add_argument("--device", default="auto")
+    p.add_argument("--device", default="cuda:0")
     p.add_argument("--steps", type=int, default=64)
     p.add_argument("--truncate", nargs="+", type=int, default=())
     if hasattr(wp.config, "log_level"):

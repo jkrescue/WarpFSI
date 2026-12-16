@@ -14,7 +14,7 @@ def main():
     p.add_argument(
         "--advection", choices=["advective", "conservative"], default="advective"
     )
-    p.add_argument("--device", default="auto")
+    p.add_argument("--device", default="cuda:0")
     for name, value in [
         ("n", 192),
         ("diameter", 12),

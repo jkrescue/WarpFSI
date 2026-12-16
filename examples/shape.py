@@ -102,7 +102,7 @@ def evaluate(
         return value, g
 
 
-def optimize(device="cpu", backend="warp", steps=64, iterations=4):
+def optimize(device="cuda:0", backend="warp", steps=64, iterations=4):
     n, radius = 48, 4.0
     plan = flow.Projector(n, inlet=True, device=device, backend=backend)
     field = np.zeros((2, n, n))
@@ -248,7 +248,7 @@ def independent(device, diameter=12):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--device", default="cpu")
+    parser.add_argument("--device", default="cuda:0")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--backend", choices=("warp", "fft"), default="warp")
     mode.add_argument(
