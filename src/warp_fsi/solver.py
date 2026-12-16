@@ -25,6 +25,12 @@ class PlanarState(State):
     velocity_x: float
 
 
+@dataclass(frozen=True)
+class RigidState(PlanarState):
+    angle: float
+    omega: float
+
+
 class Solver:
     """Unit spacing/density, default diameter n/4. Mass excludes displaced fluid in coupled mode.
 
@@ -34,6 +40,7 @@ class Solver:
     step and rollout advance the same state. Actions are transverse force
     (coupled, oscillator) or velocity held over a step (prescribed).
     For axes="xy", use paired forces or gains and initial [(x,vx),(y,vy)].
+    For axes="xyr", append (angle, omega), supply inertia and use force/torque triples.
     The reference objective integrates the sum of squared displacements.
     """
 
@@ -57,6 +64,9 @@ class Solver:
         stiffness=1.0,
         initial=None,
         axes="y",
+        inertia=None,
+        angular_damping=0.0,
+        torsion=0.0,
     ):
         if mode not in ("fluid", "fixed", "prescribed", "coupled", "oscillator"):
             raise ValueError("Unknown mode")
@@ -101,20 +111,42 @@ class Solver:
             if mass is None
             else mass
         )
-        if axes not in ("y", "xy") or (axes == "xy" and mode != "coupled"):
-            raise ValueError("Use axes='y' or axes='xy' with coupled dynamics")
+        if axes not in ("y", "xy", "xyr") or (axes != "y" and mode != "coupled"):
+            raise ValueError("Use axes='y' or axes='xy'/'xyr' with coupled dynamics")
         self.axes = axes
         self.ndof = len(axes)
-        self.action_dtype = wp.vec2d if self.ndof == 2 else wp.float64
+        self.action_dtype = (wp.float64, wp.vec2d, wp.vec3d)[self.ndof - 1]
+        self.inertia, self.angular_damping, self.torsion = (
+            inertia,
+            angular_damping,
+            torsion,
+        )
+        self._advance, self._react, self._feedback = (
+            (structure.advance, structure.react, structure.feedback),
+            (structure.advance_xy, structure.react_xy, structure.feedback_xy),
+            (structure.advance_rigid, structure.react_rigid, structure.feedback_rigid),
+        )[self.ndof - 1]
+        if self.ndof == 3:
+            if (
+                inertia is None
+                or not np.isfinite([inertia, angular_damping, torsion]).all()
+                or inertia <= 0
+                or min(angular_damping, torsion) < 0
+            ):
+                raise ValueError(
+                    "Provide positive inertia and nonnegative angular damping and torsion"
+                )
+        elif inertia is not None or angular_damping or torsion:
+            raise ValueError("Rotation requires axes='xyr'")
         if initial is None:
-            initial = np.zeros((2, 2) if self.ndof == 2 else 2)
+            initial = np.zeros((self.ndof, 2) if self.ndof > 1 else 2)
         self.initial = np.asarray(initial, dtype=float).copy()
         if (
-            self.initial.shape != ((2, 2) if self.ndof == 2 else (2,))
+            self.initial.shape != ((self.ndof, 2) if self.ndof > 1 else (2,))
             or not np.isfinite(self.initial).all()
         ):
-            raise ValueError("Expected (y,vy) or two rows [(x,vx),(y,vy)] for xy")
-        if self.ndof == 2 and not self._valid_x(self.initial[0, 0]):
+            raise ValueError("Expected (y,vy) or one (coordinate, rate) row per axis")
+        if self.ndof > 1 and not self._valid_x(self.initial[0, 0]):
             raise ValueError("Initial cylinder exceeds the x stencil")
         if mode in ("fixed", "fluid") and np.any(self.initial):
             raise ValueError("Static cases use zero displacement and speed")
@@ -203,7 +235,16 @@ class Solver:
     @property
     def state(self):
         rows = self.q.numpy()
-        y, v = rows[-1]
+        y, v = rows[int(self.ndof > 1)]
+        if self.ndof == 3:
+            return RigidState(
+                self.index,
+                self.index * self.dt,
+                float(y),
+                float(v),
+                *map(float, rows[0]),
+                *map(float, rows[2]),
+            )
         if self.ndof == 2:
             x, vx = rows[0]
             return PlanarState(
@@ -218,10 +259,12 @@ class Solver:
 
     def _correction(self, u, q, gain, grad, *, at_state=False):
         delta = wp.zeros_like(u, requires_grad=grad)
-        impulse = wp.zeros(2, dtype=wp.float64, requires_grad=grad)
+        impulse = wp.zeros(max(2, self.ndof), dtype=wp.float64, requires_grad=grad)
         slip = wp.empty((self.count, 2), dtype=wp.float64)
         cubic = self.interpolation == "cubic"
-        if self.ndof == 2:
+        if self.ndof == 3:
+            kernel = ibm.disk_correction_cubic if cubic else ibm.disk_correction
+        elif self.ndof == 2:
             kernel = (
                 ibm.translation_correction_cubic
                 if cubic
@@ -250,13 +293,21 @@ class Solver:
         grad = tape is not None
         h = self.dt / 2
         self.geometry = self.q
+        params = [self.mass, self.c, self.k, self.dt]
+        if self.ndof == 3:
+            params = [
+                wp.vec3d(v, v, w)
+                for v, w in zip(
+                    params[:3], (self.inertia, self.angular_damping, self.torsion)
+                )
+            ] + [self.dt]
         q = self.q
         if self.dynamic:
             q = wp.empty_like(self.q, requires_grad=grad)
             wp.launch(
-                structure.advance_xy if self.ndof == 2 else structure.advance,
+                self._advance,
                 self.ndof,
-                inputs=[self.q, a, i, self.mass, self.c, self.k, self.dt],
+                inputs=[self.q, a, i, *params],
                 outputs=[q],
             )
         elif self.mode == "prescribed":
@@ -282,6 +333,12 @@ class Solver:
             denom = self.mass + h * self.c + h * h * self.k
             gain = np.pi * self.diameter / self.count
             if self.mode == "coupled":
+                if self.ndof == 3:
+                    denom = min(
+                        denom,
+                        (self.inertia + h * self.angular_damping + h * h * self.torsion)
+                        / (self.diameter / 2) ** 2,
+                    )
                 gain /= 1 + gain * self.count / denom
             for iteration in range(self.iters):
                 delta, impulse, _ = self._correction(u, q, gain, grad)
@@ -292,9 +349,9 @@ class Solver:
                 if self.mode == "coupled":
                     updated = wp.empty_like(q, requires_grad=grad)
                     wp.launch(
-                        structure.react_xy if self.ndof == 2 else structure.react,
+                        self._react,
                         self.ndof,
-                        inputs=[q, impulse, self.mass, self.c, self.k, self.dt],
+                        inputs=[q, impulse, *params],
                         outputs=[updated],
                     )
                     q = updated
@@ -304,7 +361,7 @@ class Solver:
 
     def step(self, action=None):
         if action is None:
-            action = (0.0, 0.0) if self.ndof == 2 else 0.0
+            action = (0.0,) * self.ndof if self.ndof > 1 else 0.0
         return self.rollout([action])[0]
 
     def save(self, path):
@@ -337,7 +394,7 @@ class Solver:
                 if feedback:
                     force = wp.empty(1, dtype=self.action_dtype, requires_grad=grad)
                     wp.launch(
-                        structure.feedback_xy if self.ndof == 2 else structure.feedback,
+                        self._feedback,
                         1,
                         inputs=[self.q, a, i],
                         outputs=[force],
@@ -402,13 +459,13 @@ class Solver:
             raise ValueError("Feedback requires a dynamic body")
         values = np.asarray(actions, dtype=float)
         if (
-            values.ndim != self.ndof
-            or (self.ndof == 2 and values.shape[1] != 2)
+            values.ndim != min(2, self.ndof)
+            or (self.ndof > 1 and values.shape[1] != self.ndof)
             or not values.size
             or not np.isfinite(values).all()
         ):
             raise ValueError(
-                "Expected finite nonempty actions, shape (steps,) for y or (steps,2) for xy"
+                "Expected finite nonempty actions, shape (steps,) for y or (steps,ndof) for multiple axes"
             )
         if not self.dynamic and (
             gradient or (self.mode != "prescribed" and values.any())
@@ -437,8 +494,13 @@ class Solver:
                         values, gradient, feedback, observer=observer
                     )
                 state = self.state
-                if self.ndof == 2 and (
-                    not self._valid_x(state.x) or not np.isfinite(state.velocity_x)
+                if self.ndof > 1 and (
+                    not self._valid_x(state.x)
+                    or not np.isfinite(state.velocity_x)
+                    or (
+                        self.ndof == 3
+                        and not np.isfinite([state.angle, state.omega]).all()
+                    )
                 ):
                     raise FloatingPointError(
                         "Invalid planar state or cylinder outside x stencil"
@@ -459,8 +521,14 @@ class Solver:
 
     def reaction(self):
         """Raw marker impulse per time step, without an interior-fluid correction."""
-        force = sum((f.numpy() for f in self.impulses), np.zeros(2)) / self.dt
-        return dict(reaction_x=float(force[0]), reaction_y=float(force[1]))
+        force = (
+            sum((f.numpy() for f in self.impulses), np.zeros(max(2, self.ndof)))
+            / self.dt
+        )
+        loads = dict(reaction_x=float(force[0]), reaction_y=float(force[1]))
+        if self.ndof == 3:
+            loads["torque"] = float(force[2])
+        return loads
 
     def diagnostics(self):
         """slip uses the enforced markers; state_slip uses the updated geometry.
@@ -478,7 +546,7 @@ class Solver:
                 mean_u=float(u[0].mean()),
                 fluid_momentum_y=float(u[1].sum()),
             )
-            if self.ndof == 2:
+            if self.ndof > 1:
                 result["fluid_momentum_x"] = float(u[0].sum())
             if self.mode != "fluid":
                 slip = self._correction(self.u, self.q, 0.0, False)[2].numpy()
@@ -513,9 +581,15 @@ class Solver:
             points[:, 1] += state.y
             target = np.zeros_like(normal)
             target[:, 1] = state.velocity
-            if self.ndof == 2:
+            if self.ndof > 1:
                 points[:, 0] += state.x
                 target[:, 0] = state.velocity_x
+            if self.ndof == 3:
+                target += (
+                    state.omega
+                    * (self.diameter / 2)
+                    * np.column_stack((-normal[:, 1], normal[:, 0]))
+                )
             gather = (
                 ibm.gather_cubic_mac2d
                 if self.interpolation == "cubic"

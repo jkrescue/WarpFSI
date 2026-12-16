@@ -130,55 +130,58 @@ def sweep(device, ur, *, advection="advective", spacing=1.5):
     )
 
 
-def control(device, *, blocks=600):
-    """Restart the same developed wake for each policy; one action per 18 steps."""
+def control(device, *, blocks=600, stride=18, planar=False):
+    """Compare sample-and-hold policies from one common developed wake."""
     from warp_fsi.hydro import make_env
 
-    cfg = Case.preset("free").solver
+    cfg = Case.preset("planar" if planar else "free").solver
+    cfg["interpolation"] = "cubic"
     gain = 0.4 * np.sqrt(cfg["mass"] * cfg["stiffness"] / 2)
-    stride = 18
     with (
-        TemporaryDirectory() as folder,
-        make_env(
-            **cfg,
-            device=device,
-            interpolation="cubic",
-            substeps=stride,
-            horizon=2 * blocks,
-        ) as env,
+        TemporaryDirectory() as root,
+        make_env(**cfg, device=device, substeps=stride, horizon=2 * blocks) as env,
     ):
         env.reset()
-        model = env.flow.solver
-        model.rollout(np.zeros(blocks * stride))
-        path = Path(folder) / "wake.npz"
-        model.save(path)
-        result = dict(blocks=blocks, stride=stride, gain=float(gain))
+        s = env.flow.solver
+        s.rollout(np.zeros((blocks * stride, 2) if planar else blocks * stride))
+        path = Path(root) / "wake.npz"
+        s.save(path)
+        report = dict(blocks=blocks, stride=stride, gain=float(gain))
         for name, k in (("free", 0.0), ("feedback", gain)):
             env.reset()
             obs = env.load(path)
-            y, actions = [], []
-            loss = work = 0.0
+            positions, actions = [], []
+            work = cost = 0.0
             for i in range(blocks):
-                force = float(np.clip(-k * obs[1], -1.0, 1.0))
-                old = obs[0]
-                obs, reward, done, truncated, _ = env.step([force])
+                action = np.clip(-k * obs[1::2], -1, 1)
+                prev = obs[::2]
+                obs, reward, done, truncated, _ = env.step(action)
                 if done or truncated != (i == blocks - 1):
                     raise RuntimeError("Unexpected episode boundary")
-                actions.append(force)
-                y.append(obs[0] / cfg["diameter"])
-                work += force * (obs[0] - old)
-                loss -= reward
-            result[name] = dict(
-                y_rms=rms(y),
-                action_rms=rms(actions),
+                actions.append(action)
+                positions.append(obs[::2] / cfg["diameter"])
+                work += action @ (obs[::2] - prev)
+                cost -= reward
+            positions = np.array(positions)
+            y = positions[:, -1]
+            metrics = dict(
                 net_work=float(work),
-                cost=float(loss),
-                max_div=model.diagnostics()["max_div"],
+                cost=float(cost),
+                max_div=s.diagnostics()["max_div"],
             )
-        result["reduction_pct"] = 100 * (
-            1 - result["feedback"]["y_rms"] / result["free"]["y_rms"]
-        )
-        return result
+            if planar:
+                x = positions[:, 0]
+                metrics.update(
+                    mean_x_D=float(x.mean()), rms_x_D=rms(x - x.mean()), rms_y_D=rms(y)
+                )
+            else:
+                metrics.update(y_rms=rms(y), action_rms=rms(actions))
+            report[name] = metrics
+        if not planar:
+            report["reduction_pct"] = 100 * (
+                1 - report["feedback"]["y_rms"] / report["free"]["y_rms"]
+            )
+        return report
 
 
 def gain_gradient(device, advection, spacing, *, warmup=10800, steps=900):
@@ -236,9 +239,10 @@ def planar_summary(folder, ur):
     """Use the second half of the planar preset in convective units."""
     history = np.genfromtxt(folder / "history.csv", names=True, delimiter=",")
     report = json.loads((folder / "summary.json").read_text())
-    t = history["time"] / 120
+    diameter = json.loads((folder / "case.json").read_text())["solver"]["diameter"]
+    t = history["time"] / (10 * diameter)
     window = t > t[-1] - 72
-    x, y = history["x"][window] / 12, history["y"][window] / 12
+    x, y = history["x"][window] / diameter, history["y"][window] / diameter
     dx = x - x.mean()
     spectrum = np.abs(np.fft.rfft(dx * np.hanning(len(dx))))
     return dict(
@@ -272,11 +276,53 @@ def planar(device):
     return result
 
 
+def refined_case(diameter, dt):
+    """Keep Re, reduced velocity, mass ratio and 16D box fixed."""
+    case = Case.preset("planar")
+    ratio = diameter / 12
+    stride = round(1.2 * diameter / dt)
+    cfg = case.solver | dict(
+        n=16 * diameter,
+        diameter=diameter,
+        dt=dt,
+        mass=case.solver["mass"] * ratio**2,
+        initial=[[0.0, 0.0], [0.05 * diameter, 0.0]],
+    )
+    return replace(case, solver=cfg, steps=stride * 1200, sample_every=stride)
+
+
+def refinement(device):
+    rows = []
+    with TemporaryDirectory() as root:
+        for i, (d, dt) in enumerate(((8, 0.8), (12, 0.8), (16, 0.8), (12, 0.4))):
+            folder = Path(root) / str(i)
+            refined_case(d, dt).run(folder, device=device)
+            rows.append(dict(diameter=d, dt=dt, **planar_summary(folder, 6)))
+    return rows
+
+
+def spin(device):
+    case = Case.preset("spin")
+    with TemporaryDirectory() as root:
+        folder = Path(root) / "spin"
+        report = case.run(folder, device=device)
+        return dict(
+            steps=case.steps,
+            initial_omega=case.solver["initial"][2][1],
+            final_omega=report["state"]["omega"],
+            angle=report["state"]["angle"],
+            final_slip=report["wall_slip"]["total"],
+            final_torque=report["diagnostics"]["torque"],
+        )
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--device", default="auto")
     p.add_argument(
-        "--level", choices=["1", "2", "3", "4", "5", "6", "7", "all"], required=True
+        "--level",
+        choices=["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "all"],
+        required=True,
     )
     args = p.parse_args()
     if hasattr(wp.config, "log_level"):
@@ -292,6 +338,9 @@ def main():
         "control": lambda: control(device),
         "moving_cylinder": lambda: moving_cylinder(device),
         "planar": lambda: planar(device),
+        "refinement": lambda: refinement(device),
+        "planar_control": lambda: control(device, planar=True),
+        "spin": lambda: spin(device),
     }
     if args.level == "all":
         report = dict(

@@ -4,13 +4,13 @@ Add immersed boundaries, MAC flow and planar structural dynamics to an existing 
 
 ## Install
 
-Download the wheel from [v0.10.0](https://github.com/jkrescue/WarpFSI/releases/tag/v0.10.0) with repository access. In a Python 3.11+ environment run
+Download the wheel from [v0.11.0](https://github.com/jkrescue/WarpFSI/releases/tag/v0.11.0) with repository access. In a Python 3.11+ environment run
 
 ```bash
-python -m pip install --timeout 120 ./warp_fsi-0.10.0-py3-none-any.whl
+python -m pip install --timeout 120 ./warp_fsi-0.11.0-py3-none-any.whl
 ```
 
-All Warp kernels run on CPU or CUDA. The bundled FFT projector uses NumPy on CPU and needs CuPy on CUDA. For that workflow install the wheel with `[cu12]` or `[cu13]` matching your runtime, for example `python -m pip install './warp_fsi-0.10.0-py3-none-any.whl[cu13,hydrogym]'` for CUDA 13 and HydroGym.
+All Warp kernels run on CPU or CUDA. The bundled FFT projector uses NumPy on CPU and needs CuPy on CUDA. For that workflow install the wheel with `[cu12]` or `[cu13]` matching your runtime, for example `python -m pip install './warp_fsi-0.11.0-py3-none-any.whl[cu13,hydrogym]'` for CUDA 13 and HydroGym.
 
 ## Use Warp directly
 
@@ -87,6 +87,10 @@ Use `wp.launch(ibm.slip_components, count, inputs=[sampled, target, normals], ou
 
 [Native assembly](examples/compose.py) accepts `trajectory([[0.1, 0.0], [0.0, -0.1]], axes="xy")`. Launch `structure.advance_xy` and `structure.react_xy` with two threads and `ibm.translation_correction` with shape `(markers, 2)`. Each body row is a `wp.vec2d` holding displacement and velocity. The two axes share mass, damping and stiffness.
 
+### Circular wall with rotation
+
+Use `structure.advance_rigid` and `structure.react_rigid` with three threads. Pass mass, damping and stiffness as `wp.vec3d` values ordered by x, y and angle. Append an angle/rate row to the body state. Launch `ibm.disk_correction_cubic` over `(marker_count, 2)` with three zeroed impulse entries. Markers lie on a circle centered at the grid midpoint before translation. The last impulse is torque integrated over the step. [Balance and gradient checks](tests/test_rotation.py)
+
 ## Reference simulations
 
 ```bash
@@ -98,9 +102,11 @@ warp-fsi run case.json --output runs/first
 warp-fsi run case.json --restart runs/first/state.npz --output runs/second
 ```
 
-Set `"interpolation": "cubic"` inside the JSON `solver` object to opt in. The default is linear. Choose `cylinder`, `free`, `planar` or `feedback` to generate an editable case. Each run saves its inputs, history, diagnostics, restart state and optional gradients. Use a fresh output directory. Restarted gradients cover the new window only.
+Set `"interpolation": "cubic"` inside the JSON `solver` object to opt in. The default is linear. Choose `cylinder`, `free`, `planar`, `spin` or `feedback` to generate an editable case. Each run saves its inputs, history, diagnostics, restart state and optional gradients. Use a fresh output directory. Restarted gradients cover the new window only.
 
 The `planar` preset uses `mode="coupled", axes="xy"` and initial rows `[[x, vx], [y, vy]]`. Supply one force or feedback-gain pair per step, or scalar zero for free motion. Gradients have shape `(steps, 2)` for the time integral of x² + y². HydroGym observes `[x, vx, y, vy]`. The default `axes="y"` keeps scalar actions.
+
+Run `warp-fsi init spin spin.json` followed by `warp-fsi run spin.json --output runs/spin` for a 600-step rotating disk. Use `axes="xyr"` with positive effective `inertia` and optional `torsion` and `angular_damping`. Actions are [Fx, Fy, torque]. HydroGym appends angle (rad) and angular velocity to the planar observation. The example cost adds angle² with unit weight in grid units. The raw IBM torque includes interior fluid effects.
 
 Cylinder runs report `wall_slip` in `summary.json`. It samples 512 points on the updated physical circle independently of the forcing markers. Compare it with `diagnostics.slip` before choosing a marker spacing. [Wall study](results/wall.json)
 
@@ -119,6 +125,9 @@ Run `python -m examples.validate --level 1 --device cpu` from the repository roo
 | 5 | HydroGym control | RMS displacement and work from a shared restart |
 | 6 | Moving cylinder, Re 100 | Transverse momentum, estimated lift phase, free response and gain derivatives |
 | 7 | Two-axis cylinder, Re 100 | Mean offset, RMS motion and frequencies at reduced velocities 4, 6 and 8 (numerical regression) |
+| 8 | Two-axis refinement | Diameter 8, 12 and 16 cells, plus a half-step check |
+| 9 | Two-axis HydroGym control | Free and velocity-feedback responses from one restart |
+| 10 | Rotating disk | Angular velocity, angular displacement, torque and slip |
 
 Level 6 runs four long trajectories plus forced motion and feedback checks. Load estimates include the change in momentum of the fluid inside the cylinder. See [case definitions and limits](WarpFSI.md) before comparing phases.
 

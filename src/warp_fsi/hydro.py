@@ -30,13 +30,19 @@ class _Motion:
 
     def get_observations(self):
         q = self.solver.state
+        if self.solver.ndof == 3:
+            return np.array([q.x, q.velocity_x, q.y, q.velocity, q.angle, q.omega])
         if self.solver.ndof == 2:
             return np.array([q.x, q.velocity_x, q.y, q.velocity])
         return np.array([q.y, q.velocity])
 
     def evaluate_objective(self):
         q = self.solver.state
-        return q.y**2 + (q.x**2 if self.solver.ndof == 2 else 0.0)
+        return (
+            q.y**2
+            + (q.x**2 if self.solver.ndof > 1 else 0.0)
+            + (q.angle**2 if self.solver.ndof == 3 else 0.0)
+        )
 
 
 class _Stepper:

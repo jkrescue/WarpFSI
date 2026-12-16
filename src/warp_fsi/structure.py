@@ -1,8 +1,11 @@
-"""Translation with state (displacement, velocity) per axis. Launch dim=1 for y or dim=2 for xy."""
+"""Midpoint dynamics with one (coordinate, rate) pair per degree of freedom."""
 
 import warp as wp
 
 __all__ = [
+    "advance_rigid",
+    "react_rigid",
+    "feedback_rigid",
     "advance",
     "react",
     "advance_xy",
@@ -127,3 +130,41 @@ def displacement_cost(
 def feedback(q: Body, gains: Vector, i: int, force: Vector):
     """Smooth, unit-bounded damping force evaluated at the current state."""
     force[0] = -wp.tanh(gains[i] * q[0][1])
+
+
+@wp.kernel
+def advance_rigid(
+    q: Body,
+    actions: wp.array(dtype=wp.vec3d),
+    index: int,
+    m: wp.vec3d,
+    c: wp.vec3d,
+    k: wp.vec3d,
+    dt: real,
+    out: Body,
+):
+    """Launch three threads for x, y and angle in radians."""
+    i = wp.tid()
+    out[i] = midpoint(q[i], actions[index][i], m[i], c[i], k[i], dt)
+
+
+@wp.kernel
+def react_rigid(
+    q: Body, impulse: Vector, m: wp.vec3d, c: wp.vec3d, k: wp.vec3d, dt: real, out: Body
+):
+    i = wp.tid()
+    out[i] = apply_impulse(q[i], impulse[i], m[i], c[i], k[i], dt)
+
+
+@wp.kernel
+def feedback_rigid(
+    q: Body,
+    gains: wp.array(dtype=wp.vec3d),
+    index: int,
+    force: wp.array(dtype=wp.vec3d),
+):
+    """Launch one thread for a bounded force and torque command."""
+    g = gains[index]
+    force[0] = wp.vec3d(
+        -wp.tanh(g[0] * q[0][1]), -wp.tanh(g[1] * q[1][1]), -wp.tanh(g[2] * q[2][1])
+    )

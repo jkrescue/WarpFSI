@@ -12,8 +12,12 @@ import warp as wp
 def signature(s):
     # Keep the 0.4 signature for its original discretization.
     options = {}
-    if s.ndof == 2:
+    if s.ndof > 1:
         options["axes"] = s.axes
+    if s.ndof == 3:
+        options["rotation"] = list(
+            map(float, (s.inertia, s.angular_damping, s.torsion))
+        )
     if s.mode != "oscillator" and s.advection != "advective":
         options["advection"] = s.advection
     if s.mode in ("fixed", "coupled", "prescribed"):
@@ -53,7 +57,9 @@ def save(s, path):
         outlet=s.xp.asnumpy(outlet)
         if outlet is not None and s.xp is not np
         else (outlet if outlet is not None else np.empty(0)),
-        impulses=np.asarray([f.numpy() for f in s.impulses]).reshape(-1, 2),
+        impulses=np.asarray([f.numpy() for f in s.impulses]).reshape(
+            -1, max(2, s.ndof)
+        ),
     )
     path = Path(path)
     with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
@@ -79,7 +85,7 @@ def load(s, path):
             q=(s.ndof, 2),
             geometry=(s.ndof, 2),
             u=(2, s.n, s.n) if fluid else (0,),
-            impulses=(s.iters if fluid and step else 0, 2),
+            impulses=(s.iters if fluid and step else 0, max(2, s.ndof)),
             outlet=(0,),
         )
         if s.inlet and fluid and (step or data["outlet"].size):
@@ -90,7 +96,7 @@ def load(s, path):
             if a.shape != shape or a.dtype != np.float64 or not np.isfinite(a).all():
                 raise ValueError(f"Invalid checkpoint field {name}")
             fields[name] = a
-    if s.ndof == 2 and not all(
+    if s.ndof > 1 and not all(
         s._valid_x(fields[key][0, 0]) for key in ("q", "geometry")
     ):
         raise ValueError("Invalid checkpoint x position")

@@ -13,6 +13,8 @@ __all__ = [
     "Grid2D",
     "grid2d",
     "transverse_correction",
+    "disk_correction",
+    "disk_correction_cubic",
     "translation_correction",
     "translation_correction_cubic",
     "linear_weight",
@@ -294,22 +296,54 @@ def _transfer_kernels(sample, spread):
         wp.atomic_add(impulse, k, -change)
         spread(delta, k, x, y, change)
 
+    @wp.kernel
+    def disk_correction(
+        u: _Field,
+        markers: wp.array2d(dtype=_Real),
+        old: wp.array(dtype=wp.vec2d),
+        q: wp.array(dtype=wp.vec2d),
+        dt: _Real,
+        gain: _Real,
+        delta: _Field,
+        impulse: wp.array(dtype=_Real),
+        slip: wp.array2d(dtype=_Real),
+    ):
+        """Circular wall at grid center plus translation. Fixed angular quadrature."""
+        m, k = wp.tid()
+        rx = markers[m, 0] - _Real(u.shape[1]) * _Real(0.5)
+        ry = markers[m, 1] - _Real(u.shape[2]) * _Real(0.5)
+        lever = wp.vec2d(-ry, rx)[k]
+        x = markers[m, 0] + old[0][0] + dt * old[0][1] - _Real(k) * _Real(0.5)
+        y = markers[m, 1] + old[1][0] + dt * old[1][1] - _Real(1 - k) * _Real(0.5)
+        error = sample(u, k, x, y) - q[k][1] - lever * q[2][1]
+        slip[m, k] = error
+        change = -gain * error
+        wp.atomic_add(impulse, k, -change)
+        wp.atomic_add(impulse, 2, -change * lever)
+        spread(delta, k, x, y, change)
+
     return (
         gather_mac2d,
         scatter_add_mac2d,
         transverse_correction,
         translation_correction,
+        disk_correction,
     )
 
 
-gather_mac2d, scatter_add_mac2d, transverse_correction, translation_correction = (
-    _transfer_kernels(sample_linear_periodic_y, spread_add_linear_periodic_y)
-)
+(
+    gather_mac2d,
+    scatter_add_mac2d,
+    transverse_correction,
+    translation_correction,
+    disk_correction,
+) = _transfer_kernels(sample_linear_periodic_y, spread_add_linear_periodic_y)
 (
     gather_cubic_mac2d,
     scatter_add_cubic_mac2d,
     transverse_correction_cubic,
     translation_correction_cubic,
+    disk_correction_cubic,
 ) = _transfer_kernels(sample_cubic_periodic_y, spread_add_cubic_periodic_y)
 
 

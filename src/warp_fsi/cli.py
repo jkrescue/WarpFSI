@@ -60,7 +60,9 @@ def main(argv=None):
     parser.add_argument("--version", action="version", version=version("warp-fsi"))
     commands = parser.add_subparsers(dest="command", required=True)
     init = commands.add_parser("init", help="write an editable JSON case")
-    init.add_argument("preset", choices=("feedback", "cylinder", "free", "planar"))
+    init.add_argument(
+        "preset", choices=("feedback", "cylinder", "free", "planar", "spin")
+    )
     init.add_argument("path", type=Path)
     run = commands.add_parser("run", help="simulate a JSON case")
     run.add_argument("case", type=Path)

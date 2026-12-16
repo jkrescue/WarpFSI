@@ -56,9 +56,10 @@ def test_probes(device):
     assert row["div"] < 1e-12
 
 
-def test_policy_restart(device):
+@pytest.mark.parametrize("planar", [False, True])
+def test_policy_restart(device, planar):
     pytest.importorskip("hydrogym")
-    result = validate.control(device, blocks=2)
+    result = validate.control(device, blocks=2, planar=planar)
     assert result["free"]["net_work"] == 0
     assert result["feedback"]["net_work"] < 0
     assert result["feedback"]["max_div"] < 1e-12

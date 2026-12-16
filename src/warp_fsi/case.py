@@ -55,17 +55,20 @@ class Case:
                 "checkpoint_interval requires gradient=true and a positive interval"
             )
         values = self.actions
-        planar = self.solver.get("axes") == "xy"
+        axes = self.solver.get("axes", "y")
+        planar = axes in ("xy", "xyr")
         if isinstance(values, list):
             if len(values) != self.steps:
                 raise ValueError("Provide one action per step or one constant")
             if planar:
-                if any(type(pair) is not list or len(pair) != 2 for pair in values):
-                    raise ValueError("Expected one [x,y] action pair per step")
+                if any(
+                    type(pair) is not list or len(pair) != len(axes) for pair in values
+                ):
+                    raise ValueError("Expected one action per axis per step")
                 values = [a for pair in values for a in pair]
         else:
             if planar and values != 0:
-                raise ValueError("Use paired actions or scalar zero in xy mode")
+                raise ValueError("Use action vectors or scalar zero for multiple axes")
             values = [values]
         if any(type(x) not in (int, float) or not np.isfinite(x) for x in values):
             raise ValueError("Actions must be finite numbers")
@@ -98,6 +101,23 @@ class Case:
                 gradient=True,
                 checkpoint_interval=8,
                 sample_every=8,
+            )
+        if name == "spin":
+            return cls(
+                dict(
+                    mode="coupled",
+                    axes="xyr",
+                    n=64,
+                    diameter=12,
+                    dt=0.5,
+                    interpolation="cubic",
+                    marker_spacing=0.75,
+                    advection="conservative",
+                    inertia=float(18 * np.pi * 36),
+                    initial=[[0.0, 0.0], [0.0, 0.0], [0.0, 0.005]],
+                ),
+                steps=600,
+                sample_every=5,
             )
         if name == "planar":
             cfg = cls.preset("free").solver
@@ -164,7 +184,8 @@ class Case:
                 self.actions
                 if isinstance(self.actions, list)
                 else np.full(
-                    (self.steps, 2) if model.ndof == 2 else self.steps, self.actions
+                    (self.steps, model.ndof) if model.ndof > 1 else self.steps,
+                    self.actions,
                 )
             )
             with (folder / "history.csv").open("w", newline="") as stream:
@@ -172,9 +193,11 @@ class Case:
                 forces = model.mode in ("fixed", "coupled", "prescribed")
                 writer.writerow(
                     ["step", "time"]
-                    + (["x", "velocity_x"] if model.ndof == 2 else [])
+                    + (["x", "velocity_x"] if model.ndof > 1 else [])
                     + ["y", "velocity"]
+                    + (["angle", "omega"] if model.ndof == 3 else [])
                     + (["reaction_x", "reaction_y"] if forces else [])
+                    + (["torque"] if model.ndof == 3 else [])
                 )
 
                 def observe(index):
@@ -183,12 +206,16 @@ class Case:
                         return
                     q = model.state
                     row = [q.step, q.time]
-                    if model.ndof == 2:
+                    if model.ndof > 1:
                         row.extend([q.x, q.velocity_x])
                     row.extend([q.y, q.velocity])
+                    if model.ndof == 3:
+                        row.extend([q.angle, q.omega])
                     if forces:
                         loads = model.reaction()
                         row.extend([loads["reaction_x"], loads["reaction_y"]])
+                        if model.ndof == 3:
+                            row.append(loads["torque"])
                     if not np.isfinite(row).all():
                         raise FloatingPointError(f"Non-finite sample at step {index}")
                     writer.writerow(row)
@@ -218,7 +245,7 @@ class Case:
                 report["wake"] = model.wake()
             if g is not None:
                 np.save(folder / "gradient.npy", g, allow_pickle=False)
-                if model.ndof == 2:
+                if model.ndof > 1:
                     report["axis_derivatives"] = g.sum(axis=0).tolist()
                 elif not isinstance(self.actions, list):
                     report["shared_derivative"] = float(g.sum())
