@@ -145,7 +145,7 @@ python -m warp.examples.ibm.example_damping --device cuda:0
 |---|---|---|
 | Define a staggered grid | [`make_grid_2d`](warp/_src/ibm/transfer.py) | Face velocities have shape `(2, nx, ny)`. Positions and impulses have shape `(markers, 2)`. |
 | Exchange momentum | [`gather_mac2d`, `compute_direct_forcing`, `scatter_add_mac2d`](warp/_src/ibm/transfer.py) | Zero the increment before accumulation. Pair cubic gather with cubic scatter. Keep the full stencil inside x. |
-| Advance the fluid | [`predict_velocity`](warp/_src/ibm/flow.py), [`PressureProjector`](warp/_src/ibm/projection.py) | Reuse the projector on one device. The optional FFT backend requires CuPy on CUDA. |
+| Advance the fluid | [`predict_velocity`](warp/_src/ibm/flow.py), [`PressureProjector`](warp/_src/ibm/projection.py) | Reuse one projector per stream. The optional FFT backend requires CuPy on CUDA. |
 | Couple a support | [`advance_coupled`](warp/_src/ibm/step.py) | One position–rate pair per coordinate. Pass the active tape when differentiating. |
 | Recompute long trajectories | [`integrate_checkpointed`](warp/_src/ibm/replay.py) | Return fresh arrays each step and keep forward and backward on the same stream. |
 

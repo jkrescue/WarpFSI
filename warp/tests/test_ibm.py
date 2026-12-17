@@ -11,7 +11,7 @@ import warp.ibm
 from warp.examples.ibm import example_cylinder, example_mixer, example_tandem
 from warp.examples.ibm.example_damping import simulate
 from warp.examples.ibm.example_shape import evaluate
-from warp.tests.unittest_utils import add_function_test, get_test_devices
+from warp.tests.unittest_utils import add_function_test, get_cuda_test_devices, get_test_devices
 
 
 @wp.kernel
@@ -183,6 +183,55 @@ def test_pressure_projection(test, device, backend):
             np.testing.assert_allclose(np.sum(result * probe), np.sum(field * u.grad.numpy()), atol=1e-11, rtol=0)
 
 
+def test_inlet_fft_reuse(test, device):
+    """Check scratch reuse before backward, including a preexisting gradient."""
+    if importlib.util.find_spec("cupy") is None:
+        test.skipTest("CUDA FFT requires CuPy")
+    rng = np.random.default_rng(42)
+    with wp.ScopedDevice(device):
+        for n in (17, 64, 127, 256):
+            plan = wp.ibm.PressureProjector(n, inlet=True, backend="fft")
+            reference = wp.ibm.PressureProjector(n, device="cpu", inlet=True, backend="fft")
+            data, seed, initial = rng.standard_normal((3, n, n))
+            rhs = wp.array(data, dtype=wp.float64, requires_grad=True)
+            phi = wp.empty_like(rhs)
+            with wp.Tape() as tape:
+                plan.poisson(rhs, phi, tape=tape)
+            probe = wp.array(seed, dtype=wp.float64)
+            plan.poisson(probe, wp.empty_like(probe))
+            rhs.grad.assign(initial)
+            tape.backward(grads={phi: probe})
+            np.testing.assert_allclose(phi.numpy(), reference.solve(data), atol=1e-10, rtol=1e-11)
+            np.testing.assert_allclose(rhs.grad.numpy(), initial + reference.solve(seed), atol=1e-10, rtol=1e-11)
+
+
+def test_inlet_fft_streams(test, device):
+    """Replay independent graphs on two streams with distinct input fields."""
+    if importlib.util.find_spec("cupy") is None:
+        test.skipTest("CUDA FFT requires CuPy")
+    n = 64
+    reference = wp.ibm.PressureProjector(n, device="cpu", inlet=True, backend="fft")
+    rng = np.random.default_rng(63)
+    jobs = []
+    for stream in (wp.Stream(device), wp.Stream(device)):
+        with wp.ScopedStream(stream):
+            plan = wp.ibm.PressureProjector(n, inlet=True, backend="fft")
+            rhs = wp.zeros((n, n), dtype=wp.float64)
+            phi = wp.empty_like(rhs)
+            plan.poisson(rhs, phi)
+            with wp.ScopedCapture() as capture:
+                plan.poisson(rhs, phi)
+            data = rng.standard_normal((n, n))
+            rhs.assign(data)
+            jobs.append((stream, plan, rhs, phi, capture.graph, data))
+    for _ in range(8):
+        for stream, _, _, _, graph, _ in jobs:
+            wp.capture_launch(graph, stream=stream)
+    for stream, _, _, phi, _, data in jobs:
+        wp.synchronize_stream(stream)
+        np.testing.assert_allclose(phi.numpy(), reference.solve(data), atol=1e-10, rtol=1e-11)
+
+
 def test_projection_buffers(test, device):
     with wp.ScopedDevice(device):
         plan = wp.ibm.PressureProjector(8)
@@ -311,6 +360,8 @@ class TestIBM(unittest.TestCase):
 
 
 devices = get_test_devices()
+add_function_test(TestIBM, "test_inlet_fft_reuse", test_inlet_fft_reuse, devices=get_cuda_test_devices())
+add_function_test(TestIBM, "test_inlet_fft_streams", test_inlet_fft_streams, devices=get_cuda_test_devices())
 add_function_test(TestIBM, "test_periodic_flow", test_periodic_flow, devices=devices)
 add_function_test(TestIBM, "test_cylinder_wake", test_cylinder_wake, devices=devices)
 add_function_test(TestIBM, "test_disk_control", test_disk_control, devices=devices)

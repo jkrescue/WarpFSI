@@ -13,11 +13,54 @@ from warp._src.context import DeviceLike
 from warp._src.ibm import flow
 
 
+@wp.kernel
+def _extend_inlet(src: wp.array2d[wp.float64], dst: wp.array2d[wp.float64]):
+    # Even reflection at the inlet and odd reflection at the outlet.
+    i, j = wp.tid()
+    n = src.shape[0]
+    a = src[i, j]
+    dst[i, j] = a
+    dst[2 * n - 1 - i, j] = -a
+    dst[2 * n + i, j] = -a
+    dst[4 * n - 1 - i, j] = a
+
+
+class _InletFFT:
+    """Single-stream scratch for the mixed-boundary inverse and its transpose."""
+
+    def __init__(self, plan):
+        from cupy.cuda import cufft  # noqa: PLC0415
+        from cupyx.scipy.fft import get_fft_plan  # noqa: PLC0415
+
+        self.stream = wp.get_stream()
+        self.cufft = cufft
+        shape = (4 * plan.n, plan.n)
+        self.buffer = wp.empty(shape, dtype=wp.float64)
+        self.real = plan.view(self.buffer)
+        self.spectrum = plan.xp.empty(plan.inverse.shape, dtype=plan.xp.complex128)
+        self.scale = plan.inverse / self.buffer.size
+        self.forward = get_fft_plan(self.real, axes=(0, 1), value_type="R2C")
+        self.backward = get_fft_plan(self.spectrum, shape=shape, axes=(0, 1), value_type="C2R")
+
+    def apply(self, rhs, dst, add):
+        # Only the enclosing Poisson operator is recorded on the tape.
+        wp.launch(_extend_inlet, rhs.shape, inputs=[rhs], outputs=[self.buffer], record_tape=False)
+        self.forward.fft(self.real, self.spectrum, self.cufft.CUFFT_FORWARD)
+        self.spectrum *= self.scale
+        self.backward.fft(self.spectrum, self.real, self.cufft.CUFFT_INVERSE)
+        if add:
+            dst[:] += self.real[: rhs.shape[0]]
+        else:
+            dst[:] = self.real[: rhs.shape[0]]
+
+
 class PressureProjector:
     """Reusable pressure plan for periodic or prescribed inlet / zero pressure exit flow.
 
     Pass distinct contiguous FP64 arrays and, when differentiating, the
     recording :class:`warp.Tape`. Keep all launches and backward on the same stream.
+    On CUDA the inlet FFT plan reuses scratch on its creation stream. Use a
+    separate projector per concurrent stream, including during graph replay.
 
     Args:
         n: Number of cells per side of the square grid.
@@ -44,6 +87,7 @@ class PressureProjector:
         self.n = n
         self.inlet = inlet
         self._spectral = None
+        self._inlet_fft = None
         if backend == "warp":
             from warp._src.ibm.spectral import Spectral  # noqa: PLC0415
 
@@ -67,6 +111,8 @@ class PressureProjector:
             lam[0, 0] = 1.0
             self.inverse = 1.0 / lam
             self.inverse[0, 0] = 0.0
+            if inlet and self.device.is_cuda:
+                self._inlet_fft = _InletFFT(self)
 
     @contextmanager
     def scope(self):
@@ -119,6 +165,8 @@ class PressureProjector:
     def _inverse(self, rhs, phi, *, add=False):
         if self._spectral is not None:
             self._spectral.apply(rhs, phi, add)
+        elif self._inlet_fft is not None and wp.get_stream() is self._inlet_fft.stream:
+            self._inlet_fft.apply(rhs, self.view(phi), add)
         elif add:
             self.view(phi)[:] += self.solve(self.view(rhs))
         else:
