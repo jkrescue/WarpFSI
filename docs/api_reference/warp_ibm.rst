@@ -27,12 +27,14 @@ API
    integrate_checkpointed
    mac_index
    make_grid_2d
+   penalize_mac3d
    predict_velocity
    sample_cubic_periodic_y
    sample_ellipse_markers
    sample_linear_periodic_y
    scatter_add_mac2d
    scatter_add_mac2d_cubic
+   solid_fraction
    spread_add_cubic_periodic_y
    spread_add_linear_periodic_y
    transform_rigid_markers

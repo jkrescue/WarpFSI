@@ -1,9 +1,10 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 WarpFSI contributors. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Immersed boundary operators for a two-dimensional staggered grid.
+"""Immersed boundary operators for staggered grids.
 
-Import this module explicitly with ``import warp.ibm``. Use the same grid for interpolation and spreading. For unit cell widths,
+Import this module explicitly with ``import warp.ibm``. For 2D markers, use the same grid for interpolation and spreading.
+For unit cell widths,
 the two velocity components are offset by (0, 0.5) and (0.5, 0).
 A constant velocity of one and a stationary marker give an impulse
 of -0.5 per component for a gain of 0.5.
@@ -24,6 +25,20 @@ Example:
     >>> wp.launch(wp.ibm.scatter_add_mac2d, x.shape, inputs=[x, impulse, grid], outputs=[delta, valid])
     >>> delta.numpy().sum().item()
     -1.0
+
+For 3D volume penalization, each cell stores three lower-face samples in a
+``wp.vec3d``. Compute the signed distance at each face, negative inside the
+solid. Launch ``penalize_mac3d`` before the pressure projection.
+
+Example:
+    >>> shape = (2, 2, 2)
+    >>> u = wp.ones(shape, dtype=wp.vec3d)
+    >>> wall = wp.zeros_like(u)
+    >>> distance = wp.full(shape, value=wp.vec3d(-1.0, 0.0, 1.0), dtype=wp.vec3d)
+    >>> out = wp.empty_like(u)
+    >>> wp.launch(wp.ibm.penalize_mac3d, shape, inputs=[u, distance, wall, 1.0], outputs=[out])
+    >>> out.numpy()[0, 0, 0].tolist()
+    [0.0, 0.5, 1.0]
 """
 
 from warp._src.ibm.flow import add_velocity_increment as add_velocity_increment
@@ -49,3 +64,5 @@ from warp._src.ibm.transfer import scatter_add_mac2d_cubic as scatter_add_mac2d_
 from warp._src.ibm.transfer import spread_add_cubic_periodic_y as spread_add_cubic_periodic_y
 from warp._src.ibm.transfer import spread_add_linear_periodic_y as spread_add_linear_periodic_y
 from warp._src.ibm.transfer import transform_rigid_markers as transform_rigid_markers
+from warp._src.ibm.volume import penalize_mac3d as penalize_mac3d
+from warp._src.ibm.volume import solid_fraction as solid_fraction

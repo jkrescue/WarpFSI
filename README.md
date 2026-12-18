@@ -2,7 +2,7 @@
 
 [![Warp](https://img.shields.io/badge/Warp-1.21.0.dev0-548000?style=flat-square&logo=nvidia&logoColor=white)](VERSION.md)
 [![Python](https://img.shields.io/badge/Python-3.11%2B-326b9b?style=flat-square&logo=python&logoColor=white)](pyproject.toml)
-[![Jupyter](https://img.shields.io/badge/Jupyter-10%20recipes-cc5116?style=flat-square&logo=jupyter&logoColor=white)](#gpu-recipes)
+[![Jupyter](https://img.shields.io/badge/Jupyter-12%20recipes-cc5116?style=flat-square&logo=jupyter&logoColor=white)](#gpu-recipes)
 [![License](https://img.shields.io/badge/License-Apache%202.0-3768a6?style=flat-square)](LICENSE.md)
 
 [Installation](#build) · [Quickstart](#quickstart) · [Fluid–structure interaction](#fluid-structure-interaction) · [Notebooks](#gpu-recipes) · [Examples](#running-examples) · [API](#api-guide) · [中文研究说明](recipes/README.md)
@@ -11,9 +11,11 @@
 
 **Tandem hydrofoils** · Re = 200 · 90° phase lag · [Reproduce the animation](recipes/05_tandem_foil_phase_and_wake_interference.ipynb)
 
-This research build of [NVIDIA Warp](https://github.com/NVIDIA/warp/tree/40a8800023bc5cdd142bbaabe9dec658d2de853c) adds the immersed boundary method (IBM) for 2D flow and fluid–structure interaction. Compose `warp.ibm` kernels with `wp.launch` and differentiate coupled steps with `wp.Tape`.
+This research build of [NVIDIA Warp](https://github.com/NVIDIA/warp/tree/40a8800023bc5cdd142bbaabe9dec658d2de853c) adds the immersed boundary method (IBM) for 2D fluid–structure interaction and prescribed 3D walls. Compose `warp.ibm` kernels with `wp.launch` and differentiate coupled steps with `wp.Tape`.
 
-An immersed boundary represents a solid surface by moving markers on a fixed fluid grid. A marker samples the local fluid velocity. The difference from the wall velocity determines a correction, which is spread back to neighboring faces. In two-way coupling, the opposite impulse and its moment act on the body.
+The 2D method represents a solid surface by moving markers on a fixed fluid grid. A marker samples the local fluid velocity. The difference from the wall velocity determines a correction, which is spread back to neighboring faces. In two-way coupling, the opposite impulse and its moment act on the body.
+
+The 3D examples sample a signed distance field (SDF) at velocity faces. A smooth mask drives the velocity toward the prescribed wall. The tilted ring tests penetration and the spinning sphere differentiates a fluid measurement with respect to wall speed.
 
 Use the [Warp programming guide](https://nvidia.github.io/warp/) for arrays, kernels and automatic differentiation. The IBM kernels, examples and tests live in this research checkout.
 
@@ -33,7 +35,7 @@ uv pip install -e .
 python -m unittest warp.tests.test_ibm
 ```
 
-- **Linux ARM64** · Tested on GB10 with CUDA 13.0. Use this checkout for all ten recipes. The [previous wheel](https://github.com/jkrescue/WarpFSI/releases/tag/ibm-2026.12.1) predates the disk example.
+- **Linux ARM64** · Tested on GB10 with CUDA 13.0. Use this checkout for all twelve recipes. The [previous wheel](https://github.com/jkrescue/WarpFSI/releases/tag/ibm-2026.12.1) predates the disk example.
 - **Linux x86-64** · Build on the target machine using the same commands. Hardware validation is pending.
 - **CPU only** · Replace the build command with `uv run build_lib.py --no-cuda` and use `--device cpu` for the simulation scripts.
 
@@ -106,7 +108,7 @@ Launch JupyterLab from the checkout. Open any notebook in [`recipes/`](recipes/)
 
 ```bash
 uv pip install jupyterlab ipykernel matplotlib
-# Recipes 02–05 and 09–10 use the FFT pressure backend. Use cupy-cuda12x for CUDA 12.
+# Recipes 02–05 and 09–12 use the FFT pressure backend. Use cupy-cuda12x for CUDA 12.
 uv pip install cupy-cuda13x
 python -m jupyterlab
 ```
@@ -123,6 +125,8 @@ python -m jupyterlab
 | [<img src="recipes/assets/inverse.png" width="265" alt="Parameter recovery">](recipes/08_identify_stiffness_viscosity_and_inflow.ipynb)<br>[08 · Joint parameter identification](recipes/08_identify_stiffness_viscosity_and_inflow.ipynb) | Fit stiffness, viscosity and inflow to synthetic data | Compare checkpointing and full recording, then perturb observations |
 | [<img src="recipes/assets/screen.png" width="265" alt="Vortex impact">](recipes/09_vortex_impact_on_slotted_screen.ipynb)<br>[09 · Vortex impact on a slotted screen](recipes/09_vortex_impact_on_slotted_screen.ipynb) | Compare a free dipole, a solid barrier and an opening | Balance screen impulse against fluid momentum and track downstream enstrophy |
 | [<img src="recipes/assets/mixer.png" width="265" alt="Stirred tank">](recipes/10_baffled_tank_rotor_work_and_swirl.ipynb)<br>[10 · Rotor work and tank swirl](recipes/10_baffled_tank_rotor_work_and_swirl.ipynb) | Start a paddle inside smooth and baffled vessels | Check torque against wall power and compare annular rotation |
+| [<img src="recipes/assets/torus.png" width="265" alt="Tilted ring and axial velocity section">](recipes/11_tilted_torus_surface_leakage.ipynb)<br>[11 · Tilted torus and surface leakage](recipes/11_tilted_torus_surface_leakage.ipynb) | Resolve a 3D viscous startup with an implicit wall | Check normal slip at 6,144 points and compare three grids |
+| [<img src="recipes/assets/spin.png" width="265" alt="Spinning sphere and exterior sensors">](recipes/12_spinning_sphere_speed_inference.ipynb)<br>[12 · Spinning sphere speed inference](recipes/12_spinning_sphere_speed_inference.ipynb) | Infer equatorial speed from exterior swirl | Verify the full derivative and perturb the observation |
 
 ## Running examples
 
@@ -137,6 +141,8 @@ python -m warp.examples.ibm.example_mixer --device cuda:0
 python -m warp.examples.ibm.example_identify --device cuda:0
 python -m warp.examples.ibm.example_shape --device cuda:0
 python -m warp.examples.ibm.example_damping --device cuda:0
+python -m warp.examples.ibm.example_torus --device cuda:0
+python -m warp.examples.ibm.example_spin --device cuda:0
 ```
 
 ## API guide
@@ -145,7 +151,8 @@ python -m warp.examples.ibm.example_damping --device cuda:0
 |---|---|---|
 | Define a staggered grid | [`make_grid_2d`](warp/_src/ibm/transfer.py) | Face velocities have shape `(2, nx, ny)`. Positions and impulses have shape `(markers, 2)`. |
 | Exchange momentum | [`gather_mac2d`, `compute_direct_forcing`, `scatter_add_mac2d`](warp/_src/ibm/transfer.py) | Zero the increment before accumulation. Pair cubic gather with cubic scatter. Keep the full stencil inside x. |
-| Advance the fluid | [`predict_velocity`](warp/_src/ibm/flow.py), [`PressureProjector`](warp/_src/ibm/projection.py) | Reuse one projector per stream. The optional FFT backend requires CuPy on CUDA. |
+| Prescribe a 3D wall | [`solid_fraction`, `penalize_mac3d`](warp/_src/ibm/volume.py) | Three lower-face samples per cell in `wp.vec3d`. Use negative distance inside and positive smoothing half-width. |
+| Advance the 2D fluid | [`predict_velocity`](warp/_src/ibm/flow.py), [`PressureProjector`](warp/_src/ibm/projection.py) | Reuse one projector per stream. The optional FFT backend requires CuPy on CUDA. |
 | Couple a support | [`advance_coupled`](warp/_src/ibm/step.py) | One position–rate pair per coordinate. Pass the active tape when differentiating. |
 | Recompute long trajectories | [`integrate_checkpointed`](warp/_src/ibm/replay.py) | Return fresh arrays each step and keep forward and backward on the same stream. |
 
@@ -153,7 +160,9 @@ python -m warp.examples.ibm.example_damping --device cuda:0
 
 ## Scope
 
-The solver uses FP64 face velocities on a 2D grid with periodic y. Pressure projection defaults to Warp. The foil cases prescribe motion. The vibration cases solve the body response. The coupled examples use lumped structural models. Inversion uses synthetic data. Experimental validation is pending.
+The marker solver uses FP64 face velocities on a 2D grid with periodic y. Pressure projection defaults to Warp. The foil cases prescribe motion. The vibration cases solve the body response. The coupled examples use lumped structural models. Inversion uses synthetic data. Experimental validation is pending.
+
+The [3D examples](warp/examples/ibm/_volume.py) use a uniform periodic cube, upwind transport and FFT projection (CuPy on GPU, NumPy on CPU). Their wall motion is prescribed. Adaptive grids, 3D structural dynamics and validated hydrodynamic loads are outside these examples.
 
 Record `git rev-parse HEAD` with results because this build retains the upstream version number.
 

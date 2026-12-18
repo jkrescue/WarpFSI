@@ -8,7 +8,7 @@ import numpy as np
 
 import warp as wp
 import warp.ibm
-from warp.examples.ibm import example_cylinder, example_mixer, example_tandem
+from warp.examples.ibm import _volume, example_cylinder, example_mixer, example_spin, example_tandem, example_torus
 from warp.examples.ibm.example_damping import simulate
 from warp.examples.ibm.example_shape import evaluate
 from warp.tests.unittest_utils import add_function_test, get_cuda_test_devices, get_test_devices
@@ -317,6 +317,55 @@ def test_periodic_flow(test, device):
         np.testing.assert_allclose(div, 0, atol=1e-12)
 
 
+def test_volume_mask(test, device):
+    shape = (1, 1, 1)
+    with wp.ScopedDevice(device):
+
+        def field(values):
+            return wp.full(shape, value=wp.vec3d(*values), dtype=wp.vec3d, requires_grad=True)
+
+        u = field([1.0, 1.0, 1.0])
+        wall = field([3.0, 3.0, 3.0])
+        distance = field([-2.0, 0.0, 2.0])
+        out = wp.empty_like(u)
+        with wp.Tape() as tape:
+            wp.launch(wp.ibm.penalize_mac3d, shape, inputs=[u, distance, wall, 1.0], outputs=[out])
+        tape.backward(grads={out: wp.ones_like(out)})
+        np.testing.assert_allclose(out.numpy().ravel(), [3.0, 2.0, 1.0])
+        np.testing.assert_allclose(distance.grad.numpy().ravel(), [0.0, -1.5, 0.0])
+        np.testing.assert_allclose(wall.grad.numpy().ravel(), [1.0, 0.5, 0.0])
+        np.testing.assert_allclose(u.grad.numpy().ravel(), [0.0, 0.5, 1.0])
+
+
+def test_volume_flow(test, device):
+    if device.is_cuda and importlib.util.find_spec("cupy") is None:
+        test.skipTest("3D FFT requires CuPy")
+    with wp.ScopedDevice(device):
+        flow = _volume.PeriodicFlow(9)
+        u = wp.array(np.random.default_rng(7).normal(size=(*flow.shape, 3)), dtype=wp.vec3d, requires_grad=True)
+        with wp.Tape() as tape:
+            v = flow.project(u, tape)
+        tape.backward(grads={v: wp.clone(v)})
+        np.testing.assert_allclose(u.grad.numpy(), v.numpy(), atol=1e-12)
+        np.testing.assert_allclose(example_torus.divergence(v.numpy()), 0, atol=1e-12)
+        predicted = wp.empty_like(v)
+        wp.launch(_volume.predict, flow.shape, inputs=[v, 0.05], outputs=[predicted])
+        np.testing.assert_allclose(predicted.numpy().mean((0, 1, 2)), u.numpy().mean((0, 1, 2)), atol=1e-12)
+        # A transverse Fourier mode diffuses with zero convective flux.
+        shear = np.zeros((*flow.shape, 3))
+        shear[..., 0] = np.sin(2 * np.pi * np.arange(9) / 9)
+        field = wp.array(shear, dtype=wp.vec3d)
+        wp.launch(_volume.predict, flow.shape, inputs=[field, 0.05], outputs=[predicted])
+        np.testing.assert_allclose(predicted.numpy(), shear * (1 - 0.2 * np.sin(np.pi / 9) ** 2), atol=1e-12)
+        single = example_torus.simulate(n=24, steps=4, corrections=1)
+        corrected = example_torus.simulate(n=24, steps=4, corrections=3)
+        test.assertLess(example_torus.wall_residual(corrected)[1], example_torus.wall_residual(single)[1])
+        _, ad, _ = example_spin.measure(0.08, n=24, steps=6, gradient=True)
+        plus, minus = [example_spin.measure(0.08 + h, n=24, steps=6)[0] for h in (1e-6, -1e-6)]
+        test.assertGreater(ad, 1e-4)
+        np.testing.assert_allclose(ad, (plus - minus) / 2e-6, rtol=1e-6)
+
+
 class TestIBM(unittest.TestCase):
     def test_strip_momentum(self):
         # A uniform acceleration balances a constant pressure gradient.
@@ -379,6 +428,8 @@ add_function_test(TestIBM, "test_rigid_reaction", test_rigid_reaction, devices=d
 add_function_test(TestIBM, "test_circle_equivalence", test_circle_equivalence, devices=devices)
 add_function_test(TestIBM, "test_ellipse_sensitivities", test_ellipse_sensitivities, devices=devices)
 
+add_function_test(TestIBM, "test_volume_mask", test_volume_mask, devices=devices)
+add_function_test(TestIBM, "test_volume_flow", test_volume_flow, devices=devices)
 add_function_test(TestIBM, "test_staggered", test_staggered, devices=devices)
 add_function_test(TestIBM, "test_power", test_power, devices=devices)
 add_function_test(TestIBM, "test_invalid_stencil", test_invalid_stencil, devices=devices)
