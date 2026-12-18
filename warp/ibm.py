@@ -10,6 +10,7 @@ A constant velocity of one and a stationary marker give an impulse
 of -0.5 per component for a gain of 0.5.
 
 Example:
+    >>> import warp as wp
     >>> import warp.ibm
     >>> grid = wp.ibm.make_grid_2d()
     >>> u = wp.ones((2, 8, 8), dtype=wp.float64)
@@ -31,6 +32,8 @@ For 3D volume penalization, each cell stores three lower-face samples in a
 solid. Launch ``penalize_mac3d`` before the pressure projection.
 
 Example:
+    >>> import warp as wp
+    >>> import warp.ibm
     >>> shape = (2, 2, 2)
     >>> u = wp.ones(shape, dtype=wp.vec3d)
     >>> wall = wp.zeros_like(u)

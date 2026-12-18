@@ -22,15 +22,19 @@ def mismatch(
     loss: wp.array[wp.float64],
 ):
     k, i, j = wp.tid()
-    error = u[k, i, j] - measured[k, i, j]
+    # Five downstream columns. Neither the imposed inlet nor the fictitious
+    # velocity inside the cylinder is available to the optimizer.
+    error = u[k, 22 + 2 * i, 2 * j] - measured[k, i, j]
     wp.atomic_add(loss, 0, error * error)
     if i == 0 and j == 0:
         d = q[k][0] - body[k][0]
         wp.atomic_add(loss, 0, d * d)
 
 
-def identify(device="cuda:0", backend="warp", iterations=14, interval=None, fit_inlet=False, *, noise=0.0, seed=0):
+def identify(device="cuda:0", backend="warp", iterations=24, interval=None, fit_inlet=False, *, noise=0.0, seed=0):
     """Fit positive parameters. Noise is a fraction of each observed array RMS."""
+    if type(iterations) is not int or iterations < 1:
+        raise ValueError("Expected a positive iteration count")
     n, radius, dt, steps = 32, 4.0, 0.5, 24
     count = round(2 * np.pi * radius / 0.75)
     angle = np.arange(count) * (2 * np.pi / count)
@@ -101,7 +105,7 @@ def identify(device="cuda:0", backend="warp", iterations=14, interval=None, fit_
             if target is None:
                 return state
             with tape or nullcontext():
-                wp.launch(mismatch, state[0].shape, inputs=[*state, *target], outputs=[loss])
+                wp.launch(mismatch, target[0].shape, inputs=[*state, *target], outputs=[loss])
             value = float(loss.numpy()[0])
             if not gradient:
                 return value
@@ -113,8 +117,10 @@ def identify(device="cuda:0", backend="warp", iterations=14, interval=None, fit_
 
         names = ["stiffness", "viscosity", "inlet_speed"]
         size = 3 if fit_inlet else 2
-        truth = [1.0, 0.02, 0.1][:size]
-        target = evaluate(np.log(truth))
+        truth = [1.0, 0.02, 0.11][:size]
+        flow, body = evaluate(np.log(truth))
+        sensors = flow.numpy()[:, 22:31:2, ::2].copy()
+        target = (wp.array(sensors, dtype=wp.float64), body)
         if not np.isfinite(noise) or noise < 0:
             raise ValueError("Expected a finite nonnegative noise fraction")
         if noise:

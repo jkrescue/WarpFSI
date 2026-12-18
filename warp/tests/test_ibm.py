@@ -12,6 +12,7 @@ from warp.examples.ibm import (
     _volume,
     example_coast,
     example_cylinder,
+    example_identify,
     example_mixer,
     example_spin,
     example_tandem,
@@ -250,6 +251,10 @@ def test_projection_buffers(test, device):
             plan(u, u, rhs=rhs, phi=wp.empty_like(rhs))
         with test.assertRaisesRegex(ValueError, "overlap"):
             plan.poisson(rhs, rhs)
+        with wp.Tape():
+            for tape in (None, wp.Tape()):
+                with test.assertRaisesRegex(ValueError, "active Warp tape"):
+                    plan.poisson(rhs, wp.empty_like(rhs), tape=tape)
 
 
 def test_disk_control(test, device):
@@ -325,6 +330,122 @@ def test_periodic_flow(test, device):
         np.testing.assert_allclose(div, 0, atol=1e-12)
 
 
+def couette_error(width, volume):
+    """Impulsively started Couette flow at nu*t/H^2=1/8 and U*H/nu=4."""
+    h = width
+    speed = 0.5 / h
+    nu = 0.125
+    if volume:
+        n = 4 * h
+        flow = _volume.PeriodicFlow(n)
+        x = np.arange(n) + 0.5
+        distance = np.empty((*flow.shape, 3))
+        wall = np.zeros_like(distance)
+        for c in range(3):
+            coord = x - 0.5 * (c == 0)
+            # Two slabs centered at H/2 and 5H/2, separated by fluid gaps.
+            distance[..., c] = (np.abs((coord + 0.5 * h) % (2 * h) - h) - 0.5 * h)[:, None, None]
+        wall[..., 1] = (speed * ((x < 1.5 * h) | (x > 3.5 * h)))[:, None, None]
+        sdf = wp.array(distance, dtype=wp.vec3d)
+        target = wp.array(wall, dtype=wp.vec3d)
+        u = wp.zeros_like(target)
+        for _ in range(h * h):
+            u = flow.step(u, nu, sdf, target, 1)
+        profile = u.numpy()[h : 2 * h, :, :, 1].mean(axis=(1, 2))
+    else:
+        n = 2 * h
+        flow = example_mixer.PeriodicFlow(np.zeros((2, n, n)), 2 * n, nu)
+        markers = np.column_stack([np.repeat([h // 2, 3 * h // 2], n), np.tile(np.arange(n), 2)]).astype(float)
+        wall = np.zeros_like(markers)
+        wall[:n, 1] = speed
+        for _ in range(h * h):
+            flow.step(markers, wall)
+        profile = flow.u.numpy()[1, h // 2 : 3 * h // 2].mean(axis=1)
+    # u_t=nu u_xx, u(0)=U, u(H)=0, u(x,0)=0. Subtract the steady linear profile.
+    y = (np.arange(h) + 0.5) / h
+    k = np.pi * np.arange(1, 13)[:, None]
+    exact = 1 - y - np.sum(2 * np.sin(k * y) * np.exp(-k * k / 8) / k, axis=0)
+    return np.sqrt(np.mean((profile / speed - exact) ** 2))
+
+
+def taylor_green_error(n):
+    """Periodic Navier-Stokes mode at fixed viscosity, Reynolds number and diffusion time."""
+    nu = 0.08
+    speed = 1.0 / n
+    steps = n * n // 16
+    phase = 2 * np.pi * np.arange(n) / n
+    a, b = phase[:, None], phase[None, :]
+    initial = speed * np.stack([np.sin(a) * np.cos(b + np.pi / n), -np.cos(a + np.pi / n) * np.sin(b)])
+    flow = example_mixer.PeriodicFlow(initial, 0, nu)
+    empty = np.empty((0, 2))
+    for _ in range(steps):
+        flow.step(empty, empty)
+    exact = initial * np.exp(-2 * nu * (2 * np.pi / n) ** 2 * steps)
+    return np.linalg.norm(flow.u.numpy() - exact) / np.linalg.norm(exact)
+
+
+def wave_error(n):
+    """Translate a periodic shear wave by L/4 with U*L/nu=40."""
+    flow = _volume.PeriodicFlow(n)
+    speed = 2 / n
+    nu = 0.05
+    steps = n * n // 8
+    phase = 2 * np.pi * (np.arange(n) + 0.5) / n
+    initial = np.zeros((*flow.shape, 3))
+    initial[..., 0] = speed
+    initial[..., 1] = speed * np.sin(phase)[:, None, None]
+    u = wp.array(initial, dtype=wp.vec3d)
+    distance = wp.ones_like(u)
+    wall = wp.zeros_like(u)
+    for _ in range(steps):
+        u = flow.step(u, nu, distance, wall, 1)
+    # Uniform x advection leaves all spatial dependence in the y component.
+    exact = np.sin(phase - np.pi / 2) * np.exp(-nu * steps * (2 * np.pi / n) ** 2)
+    field = u.numpy()[..., 1] / speed
+    # Independent discrete reference for the upwind predictor. It should
+    # match to roundoff even when the error against the PDE is substantial.
+    theta = 2 * np.pi / n
+    amp = 1 - speed * (1 - np.exp(-1j * theta)) - 4 * nu * np.sin(theta / 2) ** 2
+    discrete = np.imag(np.exp(1j * phase) * amp**steps)
+    np.testing.assert_allclose(field, np.broadcast_to(discrete[:, None, None], field.shape), atol=1e-11, rtol=0)
+    return np.sqrt(np.mean((field - exact[:, None, None]) ** 2) / np.mean(exact**2))
+
+
+def test_analytic_flows(test, device):
+    """Test actual error against analytical velocities, separately from solver residuals."""
+    if device.is_cuda and importlib.util.find_spec("cupy") is None:
+        test.skipTest("CUDA FFT requires CuPy")
+    with wp.ScopedDevice(device):
+        first, second = [taylor_green_error(n) for n in (16, 32)]
+        test.assertLess(second, 1e-4)
+        test.assertLess(second, 0.3 * first)
+        coarse, fine = [wave_error(n) for n in (16, 24)]
+        test.assertLess(fine, 0.8 * coarse)
+        for volume in (False, True):
+            coarse, fine = [couette_error(h, volume) for h in (8, 12)]
+            test.assertLess(fine, 0.8 * coarse)
+            test.assertLess(fine, 0.01 if volume else 0.03)
+
+
+def test_sensor_mask(test, device):
+    """Only downstream measurements and the two body positions may enter the fit."""
+    with wp.ScopedDevice(device):
+        u = wp.ones((2, 32, 32), dtype=wp.float64, requires_grad=True)
+        q = wp.array([[1.0, 3.0], [2.0, 4.0]], dtype=wp.vec2d, requires_grad=True)
+        observed = wp.zeros((2, 5, 16), dtype=wp.float64)
+        loss = wp.zeros(1, dtype=wp.float64, requires_grad=True)
+        with wp.Tape() as tape:
+            wp.launch(
+                example_identify.mismatch, observed.shape, inputs=[u, q, observed, wp.zeros_like(q)], outputs=[loss]
+            )
+        tape.backward(loss=loss)
+        expected = np.zeros(u.shape)
+        expected[:, 22:31:2, ::2] = 2
+        test.assertEqual(loss.numpy()[0], 165.0)
+        np.testing.assert_array_equal(u.grad.numpy(), expected)
+        np.testing.assert_array_equal(q.grad.numpy(), [[2.0, 0.0], [4.0, 0.0]])
+
+
 def test_volume_mask(test, device):
     shape = (1, 1, 1)
     with wp.ScopedDevice(device):
@@ -343,6 +464,18 @@ def test_volume_mask(test, device):
         np.testing.assert_allclose(distance.grad.numpy().ravel(), [0.0, -1.5, 0.0])
         np.testing.assert_allclose(wall.grad.numpy().ravel(), [1.0, 0.5, 0.0])
         np.testing.assert_allclose(u.grad.numpy().ravel(), [0.0, 0.5, 1.0])
+
+
+def test_invalid_mask(test, device):
+    with wp.ScopedDevice(device):
+        shape = (1, 1, 1)
+        u = wp.ones(shape, dtype=wp.vec3d)
+        d = wp.full(shape, value=wp.vec3d(np.nan, np.inf, -np.inf), dtype=wp.vec3d)
+        wall = wp.zeros_like(u)
+        out = wp.empty_like(u)
+        for distance, h in ((d, 1.0), (u, 0.0), (u, -1.0), (u, np.nan), (u, np.inf)):
+            wp.launch(wp.ibm.penalize_mac3d, shape, inputs=[u, distance, wall, h], outputs=[out])
+            test.assertTrue(np.isnan(out.numpy()).all())
 
 
 def test_modal_moments(test, device):
@@ -400,6 +533,9 @@ def test_volume_flow(test, device):
         test.skipTest("3D FFT requires CuPy")
     with wp.ScopedDevice(device):
         flow = _volume.PeriodicFlow(9)
+        with wp.Tape():
+            with test.assertRaisesRegex(ValueError, "active Warp tape"):
+                flow.project(wp.zeros(flow.shape, dtype=wp.vec3d))
         u = wp.array(np.random.default_rng(7).normal(size=(*flow.shape, 3)), dtype=wp.vec3d, requires_grad=True)
         with wp.Tape() as tape:
             v = flow.project(u, tape)
@@ -418,6 +554,8 @@ def test_volume_flow(test, device):
         single = example_torus.simulate(n=24, steps=4, corrections=1)
         corrected = example_torus.simulate(n=24, steps=4, corrections=3)
         test.assertLess(example_torus.wall_residual(corrected)[1], example_torus.wall_residual(single)[1])
+        with test.assertRaises(RuntimeError):
+            example_spin.identify(1.0, iterations=1)
         _, ad, _ = example_spin.measure(0.08, n=24, steps=6, gradient=True)
         plus, minus = [example_spin.measure(0.08 + h, n=24, steps=6)[0] for h in (1e-6, -1e-6)]
         test.assertGreater(ad, 1e-4)
@@ -486,7 +624,10 @@ add_function_test(TestIBM, "test_rigid_reaction", test_rigid_reaction, devices=d
 add_function_test(TestIBM, "test_circle_equivalence", test_circle_equivalence, devices=devices)
 add_function_test(TestIBM, "test_ellipse_sensitivities", test_ellipse_sensitivities, devices=devices)
 
+add_function_test(TestIBM, "test_analytic_flows", test_analytic_flows, devices=devices)
+add_function_test(TestIBM, "test_sensor_mask", test_sensor_mask, devices=devices)
 add_function_test(TestIBM, "test_volume_mask", test_volume_mask, devices=devices)
+add_function_test(TestIBM, "test_invalid_mask", test_invalid_mask, devices=devices)
 add_function_test(TestIBM, "test_modal_moments", test_modal_moments, devices=devices)
 add_function_test(TestIBM, "test_free_rotor", test_free_rotor, devices=devices)
 add_function_test(TestIBM, "test_volume_flow", test_volume_flow, devices=devices)

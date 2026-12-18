@@ -60,22 +60,27 @@ def measure(speed, *, n=32, steps=16, gradient=False):
     if gradient:
         tape.backward(loss=observation)
         derivative = parameter.grad.numpy()[0]
-    return observation.numpy()[0], derivative, u.numpy()
+    value, field = observation.numpy()[0], u.numpy()
+    if not np.isfinite(field).all() or not np.isfinite(value) or (gradient and not np.isfinite(derivative)):
+        raise FloatingPointError("Nonfinite sphere trajectory or sensitivity")
+    return value, derivative, field
 
 
 def identify(target, initial=0.04, iterations=4):
     """Bounded Newton iteration for one synthetic speed observation."""
+    if not np.isfinite(target) or type(iterations) is not int or iterations < 1:
+        raise ValueError("Expected a finite observation and positive iteration count")
     speed = initial
     history = []
     for _ in range(iterations):
         value, slope, _ = measure(speed, gradient=True)
         history.append((speed, value, slope))
         if abs(value - target) < 1.0e-11:
-            break
+            return np.asarray(history)
         if not np.isfinite(slope) or abs(slope) < 1.0e-10:
             raise ArithmeticError("Probe is insensitive to the rotation")
         speed = np.clip(speed - (value - target) / slope, -0.15, 0.15)
-    return np.array(history)
+    raise RuntimeError("No bounded speed reached the requested observation within the iteration limit")
 
 
 if __name__ == "__main__":

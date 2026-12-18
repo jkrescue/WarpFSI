@@ -81,6 +81,10 @@ class PeriodicFlow:
                 yield
 
     def project(self, u, tape=None):
+        if tape is not wp._src.context.runtime.tape or (tape is not None and not u.requires_grad):
+            raise ValueError("Projection requires the active Warp tape and a differentiable input when recording")
+        if u.shape != self.shape or u.device != self.device or u.dtype != wp.vec3d:
+            raise ValueError("Expected a matching cubic vec3d field on the flow device")
         out = wp.empty_like(u)
 
         def apply(src, dst, add):

@@ -31,6 +31,7 @@ def make_grid_2d(*, origin: tuple[float, float] = (0.0, 0.0), spacing: tuple[flo
         ValueError: If the coordinates are invalid or spacing is nonpositive.
 
     Example:
+        >>> import warp as wp
         >>> import warp.ibm
         >>> grid = wp.ibm.make_grid_2d(spacing=(0.5, 2.0))
         >>> float(grid.spacing[0])

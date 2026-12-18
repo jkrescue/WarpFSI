@@ -81,6 +81,7 @@ class PressureProjector:
             For larger grids use ``"fft"``, which uses NumPy on CPU and CuPy on CUDA.
 
     Example:
+        >>> import warp as wp
         >>> import warp.ibm
         >>> plan = wp.ibm.PressureProjector(8)
         >>> rhs = wp.zeros((8, 8), dtype=wp.float64)
@@ -153,6 +154,10 @@ class PressureProjector:
     def _check(self, tape, rhs, phi, *fields):
         if tape is not None and not isinstance(tape, wp.Tape):
             raise TypeError("Expected wp.Tape")
+        # The pressure inverse has a custom adjoint. Recording the surrounding
+        # kernels on a different tape silently drops that contribution.
+        if tape is not wp._src.context.runtime.tape:
+            raise ValueError("Pass the active Warp tape when recording a projection")
         regions = []
         for i, a in enumerate((rhs, phi, *fields)):
             shape = (self.n, self.n) if i < 2 else (2, self.n, self.n)

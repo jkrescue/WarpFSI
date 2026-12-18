@@ -12,7 +12,10 @@ def solid_fraction(distance: wp.float64, half_width: wp.float64):
 
     The indicator is one inside -half_width, one half at zero and zero
     outside half_width. Both arguments must use the same length units.
+    Nonfinite inputs and nonpositive half-widths return NaN.
     """
+    if not wp.isfinite(distance) or not wp.isfinite(half_width) or half_width <= wp.float64(0.0):
+        return wp.float64(wp.nan)
     t = wp.clamp(wp.float64(0.5) * (wp.float64(1.0) - distance / half_width), wp.float64(0.0), wp.float64(1.0))
     return t * t * (wp.float64(3.0) - wp.float64(2.0) * t)
 

@@ -61,7 +61,10 @@ def simulate(n=64, steps=128, corrections=3):
     u = wp.full(flow.shape, value=wp.vec3d(speed, 0.0, 0.0), dtype=wp.vec3d)
     for _ in range(steps):
         u = flow.step(u, nu, distance, wall, corrections)
-    return u.numpy() / speed
+    field = u.numpy() / speed
+    if not np.isfinite(field).all():
+        raise FloatingPointError("Nonfinite torus velocity")
+    return field
 
 
 def divergence(u):

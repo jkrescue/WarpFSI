@@ -91,7 +91,10 @@ def simulate(excess=2.0, *, n=32, steps=32, gradient=False, audit=False, corotat
     if gradient:
         tape.backward(loss=rates[-1])
         derivative = radius * ratio.grad.numpy()[0]
-    return radius * np.array([w.numpy()[0] for w in rates]), derivative, np.asarray(balances)
+    speeds = radius * np.array([w.numpy()[0] for w in rates])
+    if not np.isfinite(speeds).all() or not np.isfinite(balances).all() or (gradient and not np.isfinite(derivative)):
+        raise FloatingPointError("Nonfinite rotor state, balance or sensitivity")
+    return speeds, derivative, np.asarray(balances)
 
 
 def balance(v, masked, projected, old, new, inertia):
