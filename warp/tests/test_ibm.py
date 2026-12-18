@@ -8,7 +8,15 @@ import numpy as np
 
 import warp as wp
 import warp.ibm
-from warp.examples.ibm import _volume, example_cylinder, example_mixer, example_spin, example_tandem, example_torus
+from warp.examples.ibm import (
+    _volume,
+    example_coast,
+    example_cylinder,
+    example_mixer,
+    example_spin,
+    example_tandem,
+    example_torus,
+)
 from warp.examples.ibm.example_damping import simulate
 from warp.examples.ibm.example_shape import evaluate
 from warp.tests.unittest_utils import add_function_test, get_cuda_test_devices, get_test_devices
@@ -337,6 +345,56 @@ def test_volume_mask(test, device):
         np.testing.assert_allclose(u.grad.numpy().ravel(), [0.0, 0.5, 1.0])
 
 
+def test_modal_moments(test, device):
+    """A non-cubic field checks the column reduction and all three input adjoints."""
+    shape = (4, 3, 7)
+    rng = np.random.default_rng(13)
+    u, d, b = rng.normal(size=(3, *shape, 3))
+    t = np.clip((1 - d) / 2, 0, 1)
+    mask = t**2 * (3 - 2 * t)
+    with wp.ScopedDevice(device):
+        fields = [wp.array(a, dtype=wp.vec3d, requires_grad=True) for a in (u, d, b)]
+        sums = wp.zeros(2, dtype=wp.float64, requires_grad=True)
+        with wp.Tape() as tape:
+            wp.launch(wp.ibm.accumulate_modal_moments_mac3d, shape[:2], inputs=[*fields, 1.0], outputs=[sums])
+        tape.backward(grads={sums: wp.array([1.0, -0.5], dtype=wp.float64)})
+        np.testing.assert_allclose(sums.numpy(), [np.sum(mask * b * u), np.sum(mask * b * b)], atol=1e-12)
+        expected = [mask * b, -3 * t * (1 - t) * b * (u - 0.5 * b), mask * (u - b)]
+        for field, grad in zip(fields, expected, strict=True):
+            np.testing.assert_allclose(field.grad.numpy(), grad, atol=1e-12)
+
+
+def test_free_rotor(test, device):
+    if device.is_cuda and importlib.util.find_spec("cupy") is None:
+        test.skipTest("3D FFT requires CuPy")
+    with wp.ScopedDevice(device):
+
+        def run(excess, **kwargs):
+            return example_coast.simulate(excess, n=24, steps=8, **kwargs)
+
+        speeds, ad, ledger = run(2.0, gradient=True, audit=True)
+        np.testing.assert_allclose(ledger[:, :2], 0, atol=1e-10)
+        test.assertGreaterEqual(ledger[:, 2:].min(), -1e-13)
+        test.assertTrue(0 < speeds[-1] < speeds[0])
+        test.assertGreater(ad, 0.0)
+        fd = (run(2.0001)[0][-1] - run(1.9999)[0][-1]) / 0.0002
+        np.testing.assert_allclose(ad, fd, rtol=1e-6)
+        cold = run(2.0, corotate=False)[0]
+        test.assertLess(cold[1], speeds[1])
+        # Initially still fluid has zero incident angular momentum.
+        # Reconstruct the staggered mask independently using NumPy.
+        n = 24
+        x, y, z = np.indices((n,) * 3, dtype=float) - n / 2
+        r = n / 5
+        d = np.sqrt(x**2 + (y + 0.5) ** 2 + (z + 0.5) ** 2) - r
+        t = np.clip(0.5 - 0.5 * d, 0, 1)
+        added = 2 * np.sum((y + 0.5) ** 2 * t * t * (3 - 2 * t))
+        inertia = 2 * 8 * np.pi * r**5 / 15
+        np.testing.assert_allclose(cold[1] / cold[0], inertia / (inertia + added), rtol=1e-12)
+        with test.assertRaises(ValueError):
+            run(0.0)
+
+
 def test_volume_flow(test, device):
     if device.is_cuda and importlib.util.find_spec("cupy") is None:
         test.skipTest("3D FFT requires CuPy")
@@ -429,6 +487,8 @@ add_function_test(TestIBM, "test_circle_equivalence", test_circle_equivalence, d
 add_function_test(TestIBM, "test_ellipse_sensitivities", test_ellipse_sensitivities, devices=devices)
 
 add_function_test(TestIBM, "test_volume_mask", test_volume_mask, devices=devices)
+add_function_test(TestIBM, "test_modal_moments", test_modal_moments, devices=devices)
+add_function_test(TestIBM, "test_free_rotor", test_free_rotor, devices=devices)
 add_function_test(TestIBM, "test_volume_flow", test_volume_flow, devices=devices)
 add_function_test(TestIBM, "test_staggered", test_staggered, devices=devices)
 add_function_test(TestIBM, "test_power", test_power, devices=devices)

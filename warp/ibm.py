@@ -64,5 +64,6 @@ from warp._src.ibm.transfer import scatter_add_mac2d_cubic as scatter_add_mac2d_
 from warp._src.ibm.transfer import spread_add_cubic_periodic_y as spread_add_cubic_periodic_y
 from warp._src.ibm.transfer import spread_add_linear_periodic_y as spread_add_linear_periodic_y
 from warp._src.ibm.transfer import transform_rigid_markers as transform_rigid_markers
+from warp._src.ibm.volume import accumulate_modal_moments_mac3d as accumulate_modal_moments_mac3d
 from warp._src.ibm.volume import penalize_mac3d as penalize_mac3d
 from warp._src.ibm.volume import solid_fraction as solid_fraction

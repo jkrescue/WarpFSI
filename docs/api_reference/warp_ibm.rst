@@ -15,6 +15,7 @@ API
 
    Grid2D
    PressureProjector
+   accumulate_modal_moments_mac3d
    accumulate_rigid_reaction
    add_velocity_increment
    advance_coupled
