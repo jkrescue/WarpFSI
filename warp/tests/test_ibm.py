@@ -402,10 +402,10 @@ def wave_error(n):
     # Uniform x advection leaves all spatial dependence in the y component.
     exact = np.sin(phase - np.pi / 2) * np.exp(-nu * steps * (2 * np.pi / n) ** 2)
     field = u.numpy()[..., 1] / speed
-    # Independent discrete reference for the upwind predictor. It should
+    # Independent discrete reference for the centered predictor. It should
     # match to roundoff even when the error against the PDE is substantial.
     theta = 2 * np.pi / n
-    amp = 1 - speed * (1 - np.exp(-1j * theta)) - 4 * nu * np.sin(theta / 2) ** 2
+    amp = 1 - 1j * speed * np.sin(theta) - 4 * nu * np.sin(theta / 2) ** 2
     discrete = np.imag(np.exp(1j * phase) * amp**steps)
     np.testing.assert_allclose(field, np.broadcast_to(discrete[:, None, None], field.shape), atol=1e-11, rtol=0)
     return np.sqrt(np.mean((field - exact[:, None, None]) ** 2) / np.mean(exact**2))
@@ -420,7 +420,8 @@ def test_analytic_flows(test, device):
         test.assertLess(second, 1e-4)
         test.assertLess(second, 0.3 * first)
         coarse, fine = [wave_error(n) for n in (16, 24)]
-        test.assertLess(fine, 0.8 * coarse)
+        test.assertLess(fine, 0.5 * coarse)
+        test.assertLess(fine, 0.025)
         for volume in (False, True):
             coarse, fine = [couette_error(h, volume) for h in (8, 12)]
             test.assertLess(fine, 0.8 * coarse)
@@ -545,6 +546,11 @@ def test_volume_flow(test, device):
         predicted = wp.empty_like(v)
         wp.launch(_volume.predict, flow.shape, inputs=[v, 0.05], outputs=[predicted])
         np.testing.assert_allclose(predicted.numpy().mean((0, 1, 2)), u.numpy().mean((0, 1, 2)), atol=1e-12)
+        # Centered advection does zero instantaneous work for a solenoidal
+        # field. This identity applies to the spatial operator, not Euler time stepping.
+        wp.launch(_volume.predict, flow.shape, inputs=[v, 0.0], outputs=[predicted])
+        velocity = v.numpy()
+        test.assertLess(abs(np.sum(velocity * (predicted.numpy() - velocity))), 1e-11)
         # A transverse Fourier mode diffuses with zero convective flux.
         shear = np.zeros((*flow.shape, 3))
         shear[..., 0] = np.sin(2 * np.pi * np.arange(9) / 9)

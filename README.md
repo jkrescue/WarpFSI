@@ -19,7 +19,7 @@ The 3D examples sample a signed distance field (SDF) at velocity faces. A smooth
 
 Use the [Warp programming guide](https://nvidia.github.io/warp/) for arrays, kernels and automatic differentiation. The IBM kernels, examples and tests live in this research checkout.
 
-**Accuracy limits.** The [analytical checks](recipes/README.md#精度与验证边界) separate velocity error from divergence and wall slip. In the 3D translating shear wave, first-order upwinding gives 7.18% transverse velocity error at 64³ after a quarter-box transit. The default [Re = 100 cylinder](recipes/02_cylinder_drag_and_vortex_shedding.ipynb) overpredicts mean drag by about 21% against the selected numerical reference. Validate loads separately for each geometry and boundary condition.
+**Accuracy limits.** The [analytical checks](recipes/README.md#精度与验证边界) separate velocity error from divergence and wall slip. In the 3D translating shear wave, centered transport gives 0.31% transverse velocity error at 64³ after a quarter-box transit. The default [Re = 100 cylinder](recipes/02_cylinder_drag_and_vortex_shedding.ipynb) overpredicts mean drag by about 21% against the selected numerical reference. Validate loads separately for each geometry and boundary condition.
 
 ## Build
 
@@ -167,7 +167,7 @@ python -m warp.examples.ibm.example_coast --device cuda:0
 
 The marker solver uses FP64 face velocities on a 2D grid with periodic y. Pressure projection defaults to Warp. The foil cases prescribe motion. The vibration cases solve the body response. The coupled examples use lumped structural models. Inversion uses synthetic data. Experimental validation is pending.
 
-The [3D examples](warp/examples/ibm/_volume.py) use a uniform periodic cube, upwind transport and FFT projection (CuPy on GPU, NumPy on CPU). Recipes 11–12 prescribe the wall motion. Recipe 13 solves one rotational degree of freedom with positive excess inertia. Adaptive grids, general six-degree-of-freedom motion and validated hydrodynamic loads are outside these examples.
+The [3D examples](warp/examples/ibm/_volume.py) use a uniform periodic cube, centered momentum fluxes, forward Euler stepping and FFT projection (CuPy on GPU, NumPy on CPU). Recipes 11–12 prescribe the wall motion. Recipe 13 solves one rotational degree of freedom with positive excess inertia. Adaptive grids, general six-degree-of-freedom motion and validated hydrodynamic loads are outside these examples.
 
 Record `git rev-parse HEAD` with results because this build retains the upstream version number.
 

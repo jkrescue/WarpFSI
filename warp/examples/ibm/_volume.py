@@ -30,7 +30,10 @@ def _at(u: Field, q: wp.vec3i):
 
 @wp.kernel
 def predict(u: Field, nu: real, out: Field):
-    """Conservative first-order upwind momentum flux and centered diffusion, dt=dx=1."""
+    """Forward Euler with conservative centered MAC fluxes, dt=dx=1.
+
+    For constant transport velocity U, require |U|^2 <= 2 nu and 6 nu <= 1.
+    This viscous example scheme is not intended for inviscid transport."""
     i, j, k = wp.tid()
     q = wp.vec3i(i, j, k)
     v = u[i, j, k]
@@ -46,9 +49,7 @@ def predict(u: Field, nu: real, out: Field):
             shift[c] = 1
             low = real(0.5) * (v[a] + _at(u, q - shift)[a])
             high = real(0.5) * (plus[a] + _at(u, q + e - shift)[a])
-            update[c] += low * wp.where(low >= real(0.0), minus[c], v[c]) - high * wp.where(
-                high >= real(0.0), v[c], plus[c]
-            )
+            update[c] += real(0.5) * (low * (minus[c] + v[c]) - high * (v[c] + plus[c]))
     out[i, j, k] = v + update
 
 

@@ -56,8 +56,9 @@ def simulate(n=64, steps=128, corrections=3):
     wp.launch(torus, flow.shape, outputs=[distance])
     speed = 0.08
     nu = speed * 0.1 * n / 40.0
-    if 6 * nu + speed >= 1:
-        raise ValueError("Reduce resolution or change the time scaling")
+    # Screen the uniform initial state. Local velocities can grow near the wall.
+    if speed**2 > 2 * nu or 6 * nu > 1:
+        raise ValueError("Initial flow exceeds the centered Euler stability limits")
     u = wp.full(flow.shape, value=wp.vec3d(speed, 0.0, 0.0), dtype=wp.vec3d)
     for _ in range(steps):
         u = flow.step(u, nu, distance, wall, corrections)
