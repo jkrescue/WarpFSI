@@ -301,6 +301,20 @@ def test_cylinder_wake(test, device):
             test.assertTrue(np.isnan(history[1]).all())
             test.assertGreater(np.abs(history[3]).max(), 0)
 
+    # From rest, midpoint kinematics give v1 = 2*y1/dt. Reported lift
+    # must balance the dry body, independently of the grid-reaction check.
+    diameter, dt, ur = 8, 0.5, 6.0
+    speed = example_cylinder.SPEED
+    history, *_ = example_cylinder.simulate(
+        device, diameter=diameter, dt=dt, duration=dt * speed / diameter, reduced_velocity=ur
+    )
+    y = history[3, 0] * diameter
+    omega = 2 * np.pi * speed / (ur * diameter)
+    mass = 10 * np.pi * diameter**2 / 4
+    lift = mass * y * (2 / dt**2 + 0.02 * omega / dt + omega**2 / 2)
+    test.assertGreater(abs(lift), 1e-10)
+    np.testing.assert_allclose(history[2, 0] * 0.5 * speed**2 * diameter, lift, rtol=1e-10, atol=0)
+
 
 def test_periodic_flow(test, device):
     if wp.get_device(device).is_cuda and importlib.util.find_spec("cupy") is None:

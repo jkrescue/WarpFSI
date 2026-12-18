@@ -66,7 +66,10 @@ def simulate(
     final pressure. For a moving cylinder drag is NaN and pressure is None.
     The square has side length domain times diameter. The center is one
     quarter of the way downstream. Use cubic=True for matched cubic transfer.
-    The final fixed-body load is checked against a separate momentum budget.
+    For transverse motion the dry mass ratio is 10. Subtract the displaced
+    mass in the support update and restore its acceleration term in lift.
+    This assumes no penetration and incompressibility. Both branches check
+    the final grid reaction against an independent momentum strip.
     """
     if (
         type(diameter) is not int
@@ -112,10 +115,11 @@ def simulate(
             impulse = wp.empty_like(markers)
             valid = wp.empty(markers.shape, dtype=wp.int32)
         else:
-            mass = 10 * np.pi * diameter**2 / 4
+            displaced = np.pi * diameter**2 / 4
+            mass = 10 * displaced
             omega = 2 * np.pi * SPEED / (diameter * reduced_velocity)
             damping, stiffness = 2 * 0.01 * mass * omega, mass * omega**2
-            support = wp.array([mass, damping, stiffness], dtype=wp.float64)
+            support = wp.array([mass - displaced, damping, stiffness], dtype=wp.float64)
             q = wp.zeros(1, dtype=wp.vec2d)
             nu = wp.array([viscosity], dtype=wp.float64)
             forces = wp.zeros((steps, 1), dtype=wp.float64)
@@ -124,9 +128,9 @@ def simulate(
 
         for step in range(steps):
             record = (step + 1) % stride == 0 or step + 1 == steps
+            if step == steps - 1:
+                before = u.numpy().copy()
             if reduced_velocity is None:
-                if step == steps - 1:
-                    before = u.numpy().copy()
                 wp.launch(wp.ibm.predict_velocity, u.shape, [u, viscosity, dt, 1, 1], [tmp])
                 plan(tmp, u, rhs=rhs, phi=phi)
                 if step == steps - 1:
@@ -158,7 +162,8 @@ def simulate(
                 if record:
                     y0, v0 = old.numpy()[0]
                     y, v = q.numpy()[0]
-                    lift = mass * (v - v0) / dt + damping * (v + v0) / 2 + stiffness * (y + y0) / 2
+                    acceleration = (v - v0) / dt
+                    lift = mass * acceleration + damping * (v + v0) / 2 + stiffness * (y + y0) / 2
                     drag = np.nan
                     moving.assign(surface + np.array([0.0, y0 + dt * v0]))
                     points = moving
@@ -174,11 +179,17 @@ def simulate(
                     ((step + 1) * dt * SPEED / diameter, drag / scale, lift / scale, y / diameter, probe / SPEED, slip)
                 )
         field = u.numpy().copy()
+        left, right = n // 4 - diameter, n // 4 + diameter
         if reduced_velocity is None:
-            left, right = n // 4 - diameter, n // 4 + diameter
             balance = momentum_force(before, field, pressure, viscosity, dt, left, right)
             if not np.allclose(balance, [drag, lift], rtol=1e-8, atol=1e-10):
                 raise ArithmeticError(f"Momentum imbalance: strip {balance}, markers {[drag, lift]}")
+        else:
+            # Pressure cancels in the periodic y budget. Compare the grid
+            # reaction before adding the interior fluid momentum derivative.
+            reaction = momentum_force(before, field, np.broadcast_to(0.0, (n, n)), viscosity, dt, left, right)[1]
+            if not np.isclose(reaction, lift - displaced * acceleration, rtol=1e-8, atol=1e-10):
+                raise ArithmeticError(f"Transverse momentum imbalance: strip {reaction}, lift {lift}")
         return np.array(history).T, field, surface, pressure
 
 
