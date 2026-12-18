@@ -25,16 +25,18 @@ def _extend_inlet(src: wp.array2d[wp.float64], dst: wp.array2d[wp.float64]):
     dst[4 * n - 1 - i, j] = a
 
 
-class _InletFFT:
-    """Single-stream scratch for the mixed-boundary inverse and its transpose."""
+class _FFTWorkspace:
+    """Single-stream scratch for the Poisson inverse and its transpose."""
 
     def __init__(self, plan):
         from cupy.cuda import cufft  # noqa: PLC0415
         from cupyx.scipy.fft import get_fft_plan  # noqa: PLC0415
 
+        self.xp = plan.xp
         self.stream = wp.get_stream()
         self.cufft = cufft
-        shape = (4 * plan.n, plan.n)
+        self.inlet = plan.inlet
+        shape = (plan.inverse.shape[0], plan.n)
         self.buffer = wp.empty(shape, dtype=wp.float64)
         self.real = plan.view(self.buffer)
         self.spectrum = plan.xp.empty(plan.inverse.shape, dtype=plan.xp.complex128)
@@ -44,14 +46,22 @@ class _InletFFT:
 
     def apply(self, rhs, dst, add):
         # Only the enclosing Poisson operator is recorded on the tape.
-        wp.launch(_extend_inlet, rhs.shape, inputs=[rhs], outputs=[self.buffer], record_tape=False)
-        self.forward.fft(self.real, self.spectrum, self.cufft.CUFFT_FORWARD)
-        self.spectrum *= self.scale
-        self.backward.fft(self.spectrum, self.real, self.cufft.CUFFT_INVERSE)
-        if add:
-            dst[:] += self.real[: rhs.shape[0]]
+        if self.inlet:
+            wp.launch(_extend_inlet, rhs.shape, inputs=[rhs], outputs=[self.buffer], record_tape=False)
+            src = self.real
         else:
-            dst[:] = self.real[: rhs.shape[0]]
+            src = self.xp.from_dlpack(rhs)
+
+        self.forward.fft(src, self.spectrum, self.cufft.CUFFT_FORWARD)
+        self.spectrum *= self.scale
+        # A periodic forward solve can write directly to the caller's array.
+        # Backward must preserve contributions from other paths on the tape.
+        out = self.real if self.inlet or add else dst
+        self.backward.fft(self.spectrum, out, self.cufft.CUFFT_INVERSE)
+        if add:
+            dst[:] += out[: rhs.shape[0]]
+        elif self.inlet:
+            dst[:] = out[: rhs.shape[0]]
 
 
 class PressureProjector:
@@ -59,7 +69,7 @@ class PressureProjector:
 
     Pass distinct contiguous FP64 arrays and, when differentiating, the
     recording :class:`warp.Tape`. Keep all launches and backward on the same stream.
-    On CUDA the inlet FFT plan reuses scratch on its creation stream. Use a
+    On CUDA the FFT plan reuses scratch on its creation stream. Use a
     separate projector per concurrent stream, including during graph replay.
 
     Args:
@@ -87,7 +97,7 @@ class PressureProjector:
         self.n = n
         self.inlet = inlet
         self._spectral = None
-        self._inlet_fft = None
+        self._fft = None
         if backend == "warp":
             from warp._src.ibm.spectral import Spectral  # noqa: PLC0415
 
@@ -111,8 +121,8 @@ class PressureProjector:
             lam[0, 0] = 1.0
             self.inverse = 1.0 / lam
             self.inverse[0, 0] = 0.0
-            if inlet and self.device.is_cuda:
-                self._inlet_fft = _InletFFT(self)
+            if self.device.is_cuda:
+                self._fft = _FFTWorkspace(self)
 
     @contextmanager
     def scope(self):
@@ -165,8 +175,8 @@ class PressureProjector:
     def _inverse(self, rhs, phi, *, add=False):
         if self._spectral is not None:
             self._spectral.apply(rhs, phi, add)
-        elif self._inlet_fft is not None and wp.get_stream() is self._inlet_fft.stream:
-            self._inlet_fft.apply(rhs, self.view(phi), add)
+        elif self._fft is not None and wp.get_stream() is self._fft.stream:
+            self._fft.apply(rhs, self.view(phi), add)
         elif add:
             self.view(phi)[:] += self.solve(self.view(rhs))
         else:
