@@ -19,7 +19,7 @@ The 3D examples sample a signed distance field (SDF) at velocity faces. A smooth
 
 Use the [Warp programming guide](https://nvidia.github.io/warp/) for arrays, kernels and automatic differentiation. The IBM kernels, examples and tests live in this research checkout.
 
-**Accuracy limits.** The [analytical checks](recipes/README.md#精度与验证边界) separate velocity error from divergence and wall slip. In the 3D translating shear wave, centered transport gives 0.31% transverse velocity error at 64³ after a quarter-box transit. The default [Re = 100 cylinder](recipes/02_cylinder_drag_and_vortex_shedding.ipynb) overpredicts mean drag by about 21% against the selected numerical reference. Validate loads separately for each geometry and boundary condition.
+**Accuracy limits.** The [analytical checks](recipes/README.md#精度与验证边界) separate velocity error from divergence and wall slip. In the 3D translating shear wave, centered transport gives 0.31% transverse velocity error at 64³ after a quarter-box transit. The default [Re = 100 cylinder](recipes/02_cylinder_drag_and_vortex_shedding.ipynb) overpredicts mean drag by about 21% against the selected numerical reference. The [long cylinder study](recipes/README.md#圆柱长时对照) shows how lift changes with the time step and IBM correction count. Validate loads separately for each geometry and boundary condition.
 
 ## Build
 
