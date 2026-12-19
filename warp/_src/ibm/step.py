@@ -33,8 +33,11 @@ def advance_coupled(
     and rate. Use FP64 force rows in that order. material holds [m,c,k]
     and optionally [I,angular_damping,torsion]. Pass a positive viscosity
     and a gain from wp.ibm.compute_coupling_gain as one-element arrays.
-    Translations also accept per-marker wp.ibm.compute_marker_gains. On a
-    recording tape, pass that tape explicitly. Values remain on device.
+    Translations also accept per-marker wp.ibm.compute_marker_gains.
+    To vary the gain by correction, supply an array of shape (iters, 1)
+    or, for translations, (iters, marker_count). Row i is the full gain
+    for correction i, including quadrature weights. Pass the active tape
+    when recording. Values remain on device.
     """
     n = plan.n
     dim = q.shape[0]
@@ -44,7 +47,9 @@ def advance_coupled(
         raise ValueError("Invalid force index or empty marker set")
     if q.dtype != wp.vec2d or q.shape != (dim,) or q.device != plan.device:
         raise ValueError("Expected one vec2d per coordinate on the plan device")
-    gain_shape = (1,) if dim == 3 or gain.size == 1 else (markers.shape[0],)
+    scheduled = gain.ndim == 2
+    width = markers.shape[0] if dim != 3 and gain.ndim and gain.shape[-1] != 1 else 1
+    gain_shape = (iters, width) if scheduled else (width,)
     for a, shape in (
         (u, (2, n, n)),
         (markers, (markers.shape[0], 2)),
@@ -93,19 +98,22 @@ def advance_coupled(
         )
         fluid = project(pred)
         kernel = transfer.coupled_correction_cubic if cubic else transfer.coupled_correction
-        for _ in range(iters):
+        for i in range(iters):
             delta = wp.zeros_like(u, requires_grad=grad)
             impulse = wp.zeros(max(2, dim), dtype=wp.float64, requires_grad=grad)
             slip = wp.empty_like(markers, requires_grad=False)
             wp.launch(
                 kernel,
                 markers.shape,
-                inputs=[fluid, markers, q, body, dt, gain],
+                inputs=[fluid, markers, q, body, dt, gain[i] if scheduled else gain],
                 outputs=[delta, impulse, slip],
             )
+            # The inlet plan reconstructs the outlet predictor on each call.
+            # Only project the increment so zero forcing leaves the flow unchanged.
+            increment = project(delta)
             corrected = wp.empty_like(u, requires_grad=grad)
-            wp.launch(flow.add_velocity_increment, u.shape, inputs=[fluid, delta], outputs=[corrected])
-            fluid = project(corrected)
+            wp.launch(flow.add_velocity_increment, u.shape, inputs=[fluid, increment], outputs=[corrected])
+            fluid = corrected
             updated = wp.empty_like(body, requires_grad=grad)
             wp.launch(
                 structure.react_material,

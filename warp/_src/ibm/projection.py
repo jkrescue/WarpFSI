@@ -72,6 +72,10 @@ class PressureProjector:
     On CUDA the FFT plan reuses scratch on its creation stream. Use a
     separate projector per concurrent stream, including during graph replay.
 
+    The inlet mode reconstructs the outlet normal predictor on each call.
+    For iterative IBM forcing, project the predictor once, then project each
+    grid impulse separately and add its projected increment to the velocity.
+
     Args:
         n: Number of cells per side of the square grid.
         device: Warp device owning the input, output and scratch arrays.

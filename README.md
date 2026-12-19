@@ -98,7 +98,7 @@ active = simulate(plan, control)
 print(f"Cost {passive.cost:.4f} -> {active.cost:.4f}")
 ```
 
-The 96-step GB10 run gives approximately `3.2637 -> 2.1313`. The input acts on the support. The positions and velocities are solved at every step. [Notebook 07](recipes/07_disk_force_and_torque_control.ipynb) compares zero and finite coupling, checks wall slip and torque, and replays the controls at half the time step.
+The 96-step GB10 run gives approximately `3.2633 -> 2.1313`. The input acts on the support. The positions and velocities are solved at every step. [Notebook 07](recipes/07_disk_force_and_torque_control.ipynb) compares zero and finite coupling, checks wall slip and torque, and replays the controls at half the time step.
 
 ## GPU recipes
 
@@ -124,7 +124,7 @@ python -m jupyterlab
 | [<img src="recipes/assets/foils.png" width="265" alt="Tandem hydrofoils">](recipes/05_tandem_foil_phase_and_wake_interference.ipynb)<br>[05 · Tandem foil wake interference](recipes/05_tandem_foil_phase_and_wake_interference.ipynb) | Simulate two moving walls in a common wake | Compare phase-aligned reactions for 0° and 90° lag |
 | [<img src="recipes/assets/ellipse.png" width="265" alt="Shape optimization">](recipes/06_ellipse_vibration_shape_optimization.ipynb)<br>[06 · Shape optimization for vibration reduction](recipes/06_ellipse_vibration_shape_optimization.ipynb) | Reduce squared motion at fixed area | Verify the constrained derivative and vary marker density |
 | [<img src="recipes/assets/disk.png" width="265" alt="Active vibration control">](recipes/07_disk_force_and_torque_control.ipynb)<br>[07 · Disk force and torque control](recipes/07_disk_force_and_torque_control.ipynb) | Control translation and spin through force and torque | Measure normal and tangential slip and replay at half the time step |
-| [<img src="recipes/assets/inverse.png" width="265" alt="Parameter recovery">](recipes/08_identify_stiffness_viscosity_and_inflow.ipynb)<br>[08 · Joint parameter identification](recipes/08_identify_stiffness_viscosity_and_inflow.ipynb) | Fit two displacements and 160 downstream velocity components | Check sensitivity to noise, including a 46.65% viscosity error in one trial |
+| [<img src="recipes/assets/inverse.png" width="265" alt="Parameter recovery">](recipes/08_identify_stiffness_viscosity_and_inflow.ipynb)<br>[08 · Joint parameter identification](recipes/08_identify_stiffness_viscosity_and_inflow.ipynb) | Fit two displacements and 160 downstream velocity components | Check sensitivity to noise, including a 46.80% viscosity error in one trial |
 | [<img src="recipes/assets/screen.png" width="265" alt="Vortex impact">](recipes/09_vortex_impact_on_slotted_screen.ipynb)<br>[09 · Vortex impact on a slotted screen](recipes/09_vortex_impact_on_slotted_screen.ipynb) | Compare a free dipole, a solid barrier and an opening | Balance screen impulse against fluid momentum and track downstream enstrophy |
 | [<img src="recipes/assets/mixer.png" width="265" alt="Stirred tank">](recipes/10_baffled_tank_rotor_work_and_swirl.ipynb)<br>[10 · Rotor work and tank swirl](recipes/10_baffled_tank_rotor_work_and_swirl.ipynb) | Start a paddle inside smooth and baffled vessels | Check torque against wall power and compare annular rotation |
 | [<img src="recipes/assets/torus.png" width="265" alt="Tilted ring and axial velocity section">](recipes/11_tilted_torus_surface_leakage.ipynb)<br>[11 · Tilted torus and surface leakage](recipes/11_tilted_torus_surface_leakage.ipynb) | Resolve a 3D viscous startup with an implicit wall | Check normal slip at 6,144 points and compare three grids |
@@ -158,7 +158,7 @@ python -m warp.examples.ibm.example_coast --device cuda:0
 | Prescribe a 3D wall | [`solid_fraction`, `penalize_mac3d`](warp/_src/ibm/volume.py) | Three lower-face samples per cell in `wp.vec3d`. Use negative distance inside and positive smoothing half-width. |
 | Exchange 3D modal momentum | [`accumulate_modal_moments_mac3d`](warp/_src/ibm/volume.py) | Launch over (nx, ny) with a unit-speed wall field and a zeroed pair of FP64 sums. See [rotor exchange](warp/examples/ibm/example_coast.py). |
 | Advance the 2D fluid | [`predict_velocity`](warp/_src/ibm/flow.py), [`PressureProjector`](warp/_src/ibm/projection.py) | Reuse one projector per stream. The optional FFT backend requires CuPy on CUDA. |
-| Couple a support | [`advance_coupled`](warp/_src/ibm/step.py) | One position–rate pair per coordinate. Pass the active tape when differentiating. |
+| Couple a support | [`advance_coupled`](warp/_src/ibm/step.py) | One position–rate pair per coordinate. Reuse one gain array or supply one row per [correction](recipes/README.md#逐次修正系数). Pass the active tape when differentiating. |
 | Recompute long trajectories | [`integrate_checkpointed`](warp/_src/ibm/replay.py) | Return fresh arrays each step and keep forward and backward on the same stream. |
 
 [Public API](warp/ibm.py) · [Numerical tests](warp/tests/test_ibm.py) · [Warp source baseline](https://github.com/NVIDIA/warp/tree/40a8800023bc5cdd142bbaabe9dec658d2de853c)

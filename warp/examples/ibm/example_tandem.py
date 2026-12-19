@@ -100,8 +100,9 @@ def simulate(folder, device, cycles=8, *, verbose=True, bodies=2, lag=np.pi / 2)
                     [points, impulse, grid],
                     [delta, valid],
                 )
-                wp.launch(wp.ibm.add_velocity_increment, u.shape, [u, delta], [tmp])
-                project(tmp, u, rhs=rhs, phi=phi)
+                project(delta, tmp, rhs=rhs, phi=phi)
+                wp.launch(wp.ibm.add_velocity_increment, u.shape, [u, tmp], [delta])
+                u, delta = delta, u
             if record:
                 gather()
                 field = u.numpy()

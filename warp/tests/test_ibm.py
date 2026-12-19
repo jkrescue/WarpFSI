@@ -242,6 +242,97 @@ def test_fft_streams(test, device, inlet):
         np.testing.assert_allclose(phi.numpy(), reference.solve(data), atol=1e-10, rtol=1e-11)
 
 
+def test_correction_gains(test, device):
+    """Differentiate each sweep and marker independently through the pressure solve."""
+    n = 16
+    with wp.ScopedDevice(device):
+        plan = wp.ibm.PressureProjector(n, inlet=True)
+        u = wp.zeros((2, n, n), dtype=wp.float64)
+        markers = wp.array([[5.25, 8.1], [6.5, 8.5]], dtype=wp.float64)
+        q = wp.array([[0.02, 0.09]], dtype=wp.vec2d)
+        force = wp.zeros((1, 1), dtype=wp.float64)
+        material = wp.array([10.0, 0.2, 0.4], dtype=wp.float64)
+        nu = wp.array([0.02], dtype=wp.float64)
+
+        def step(gain, tape=None):
+            return wp.ibm.advance_coupled(plan, u, q, markers, force, 0, material, nu, gain, 0.5, tape=tape, iters=2)
+
+        for shape in ((1,), (2,)):
+            shared = wp.ones(shape, dtype=wp.float64)
+            rows = wp.ones((2, *shape), dtype=wp.float64)
+            for a, b in zip(step(shared), step(rows), strict=True):
+                np.testing.assert_allclose(a.numpy(), b.numpy(), atol=1e-14, rtol=0)
+        for shape in ((3, 1), (2, 3), (1, 2, 1)):
+            with test.assertRaises(ValueError):
+                step(wp.ones(shape, dtype=wp.float64))
+
+        weights = np.array([[0.7, 0.9], [1.2, 1.6]])
+        gain = wp.array(weights, dtype=wp.float64, requires_grad=True)
+        with wp.Tape() as tape:
+            _, body = step(gain, tape)
+        tape.backward(grads={body: wp.ones_like(body)})
+        for ij in np.ndindex(weights.shape):
+            offset = np.zeros_like(weights)
+            offset[ij] = 1e-5
+            plus, minus = [step(wp.array(weights + d, dtype=wp.float64))[1].numpy().sum() for d in (offset, -offset)]
+            test.assertAlmostEqual(gain.grad.numpy()[ij], (plus - minus) / 2e-5, delta=1e-9)
+
+        # Reuse the same schedule on each step and across checkpoint boundaries.
+        def advance(i, state, local):
+            return wp.ibm.advance_coupled(plan, *state, markers, force, 0, material, nu, gain, 0.5, tape=local, iters=2)
+
+        gain.grad.zero_()
+        state = (u, q)
+        with wp.Tape() as full:
+            for i in range(3):
+                state = advance(i, state, full)
+        full.backward(grads={state[1]: wp.ones_like(q)})
+        reference = gain.grad.numpy().copy()
+        gain.grad.zero_()
+        replay = wp.Tape()
+        _, end = wp.ibm.integrate_checkpointed(advance, (u, q), 3, interval=2, tape=replay, parameters=[gain])
+        replay.backward(grads={end: wp.ones_like(q)})
+        np.testing.assert_allclose(gain.grad.numpy(), reference, atol=1e-12, rtol=0)
+        replay.zero()
+        np.testing.assert_array_equal(gain.grad.numpy(), 0)
+
+
+def test_increment_projection(test, device):
+    """A zero IBM impulse must leave the predictor and its adjoint unchanged."""
+    n = 16
+    rng = np.random.default_rng(77)
+    field = rng.normal(scale=0.01, size=(2, n, n))
+    field[0] += 0.1
+    with wp.ScopedDevice(device):
+        u = wp.array(field, dtype=wp.float64, requires_grad=True)
+        seed = wp.array(rng.normal(size=field.shape), dtype=wp.float64)
+        markers = wp.array([[5.2, 8.3]], dtype=wp.float64)
+        body = wp.zeros(1, dtype=wp.vec2d)
+        force = wp.zeros((1, 1), dtype=wp.float64)
+        support = wp.array([40.0, 0.2, 0.4], dtype=wp.float64)
+        nu = wp.array([0.02], dtype=wp.float64)
+        gain = wp.zeros(1, dtype=wp.float64)
+        for inlet in (False, True):
+            plan = wp.ibm.PressureProjector(n, inlet=inlet)
+            pred, expected = wp.empty_like(u), wp.empty_like(u)
+            rhs = wp.empty((n, n), dtype=wp.float64, requires_grad=True)
+            u.grad.zero_()
+            with wp.Tape() as tape:
+                wp.launch(wp.ibm.predict_velocity, u.shape, [u, 0.02, 0.5, int(inlet), 1], [pred])
+                plan(pred, expected, rhs=rhs, phi=wp.empty_like(rhs), tape=tape)
+            tape.backward(grads={expected: seed})
+            reference = u.grad.numpy().copy()
+            for iters in (1, 8):
+                u.grad.zero_()
+                with wp.Tape() as tape:
+                    result, _ = wp.ibm.advance_coupled(
+                        plan, u, body, markers, force, 0, support, nu, gain, 0.5, tape=tape, iters=iters
+                    )
+                tape.backward(grads={result: seed})
+                np.testing.assert_allclose(result.numpy(), expected.numpy(), atol=1e-13, rtol=0)
+                np.testing.assert_allclose(u.grad.numpy(), reference, atol=1e-12, rtol=0)
+
+
 def test_projection_buffers(test, device):
     with wp.ScopedDevice(device):
         plan = wp.ibm.PressureProjector(8)
@@ -637,6 +728,8 @@ for inlet in (False, True):
 add_function_test(TestIBM, "test_periodic_flow", test_periodic_flow, devices=devices)
 add_function_test(TestIBM, "test_cylinder_wake", test_cylinder_wake, devices=devices)
 add_function_test(TestIBM, "test_disk_control", test_disk_control, devices=devices)
+add_function_test(TestIBM, "test_correction_gains", test_correction_gains, devices=devices)
+add_function_test(TestIBM, "test_increment_projection", test_increment_projection, devices=devices)
 add_function_test(TestIBM, "test_projection_buffers", test_projection_buffers, devices=devices)
 for backend in ("warp", "fft"):
     add_function_test(TestIBM, f"test_projection_{backend}", test_pressure_projection, devices=devices, backend=backend)

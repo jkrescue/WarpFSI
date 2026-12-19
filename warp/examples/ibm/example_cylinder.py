@@ -57,7 +57,16 @@ def momentum_force(before, after, pressure, viscosity, dt, left, right):
 
 
 def simulate(
-    device="cuda:0", *, diameter=16, dt=1.0, duration=120, reduced_velocity=None, domain=16, cubic=False, corrections=4
+    device="cuda:0",
+    *,
+    diameter=16,
+    dt=1.0,
+    duration=120,
+    reduced_velocity=None,
+    domain=16,
+    cubic=False,
+    corrections=4,
+    relaxation=None,
 ):
     """Compute a fixed or transversely supported cylinder wake.
 
@@ -70,6 +79,8 @@ def simulate(
     mass in the support update and restore its acceleration term in lift.
     This assumes no penetration and incompressibility. Both branches check
     the final grid reaction against an independent momentum strip.
+    Optional relaxation factors scale the base gain once per correction.
+    Their stability depends on geometry, forcing and marker spacing.
     """
     if (
         type(diameter) is not int
@@ -82,6 +93,10 @@ def simulate(
         raise ValueError("Expected D >= 8 and positive time scales and reduced velocity")
     if type(domain) is not int or domain < 12 or type(corrections) is not int or corrections < 1:
         raise ValueError("Expected a domain of at least 12 diameters and positive correction count")
+    if relaxation is not None:
+        relaxation = np.asarray(relaxation, dtype=np.float64)
+        if relaxation.shape != (corrections,) or not np.isfinite(relaxation).all() or np.any(relaxation <= 0):
+            raise ValueError("Expected one positive finite factor per correction")
     n = domain * diameter
     gather = wp.ibm.gather_mac2d_cubic if cubic else wp.ibm.gather_mac2d
     scatter = wp.ibm.scatter_add_mac2d_cubic if cubic else wp.ibm.scatter_add_mac2d
@@ -126,6 +141,9 @@ def simulate(
             moving = wp.empty_like(markers)
             wp.launch(wp.ibm.compute_coupling_gain, 1, [support, dt, diameter / 2, count], [gain])
 
+        if relaxation is not None:
+            # The forward-only example builds a constant schedule once.
+            gain = wp.array(relaxation[:, None] * gain.numpy()[0], dtype=wp.float64)
         for step in range(steps):
             record = (step + 1) % stride == 0 or step + 1 == steps
             if step == steps - 1:
@@ -137,15 +155,17 @@ def simulate(
                     pressure = phi.numpy().copy() / dt
                 if record:
                     total = np.zeros(2)
-                for _ in range(corrections):
+                for i in range(corrections):
                     wp.launch(gather, markers.shape, [u, markers, grid], [sampled])
-                    wp.launch(wp.ibm.compute_direct_forcing, markers.shape, [sampled, target, gain], [impulse])
+                    factor = gain if relaxation is None else gain[i]
+                    wp.launch(wp.ibm.compute_direct_forcing, markers.shape, [sampled, target, factor], [impulse])
                     if record:
                         total -= impulse.numpy().sum(axis=0)
                     delta.zero_()
                     wp.launch(scatter, markers.shape, [markers, impulse, grid], [delta, valid])
-                    wp.launch(wp.ibm.add_velocity_increment, u.shape, [u, delta], [tmp])
-                    plan(tmp, u, rhs=rhs, phi=phi)
+                    plan(delta, tmp, rhs=rhs, phi=phi)
+                    wp.launch(wp.ibm.add_velocity_increment, u.shape, [u, tmp], [delta])
+                    u, delta = delta, u
                     if step == steps - 1:
                         pressure += phi.numpy() / dt
                 if record:
