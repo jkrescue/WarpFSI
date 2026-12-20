@@ -37,8 +37,8 @@ class PeriodicFlow:
         self.valid = wp.empty(self.points.shape, dtype=wp.int32)
         self.gain = wp.ones(1, dtype=wp.float64)
 
-    def project(self):
-        self.plan(self.tmp, self.u, rhs=self.rhs, phi=self.phi)
+    def project(self, src=None, dst=None):
+        self.plan(self.tmp if src is None else src, self.u if dst is None else dst, rhs=self.rhs, phi=self.phi)
 
     def step(self, points, velocity):
         """Advance by one step. Return impulses on the fluid and post-projection slip."""
@@ -80,7 +80,7 @@ class PeriodicFlow:
             if total is not None:
                 total += self.impulse.numpy()
             wp.launch(wp.ibm.scatter_add_mac2d_cubic, shape, [self.points, self.impulse, self.grid], [src, self.valid])
-            self.plan(src, dst, rhs=self.rhs, phi=self.phi)
+            self.project(src, dst)
             src, dst = dst, src
         if src is not self.u:
             wp.copy(self.u, src)
