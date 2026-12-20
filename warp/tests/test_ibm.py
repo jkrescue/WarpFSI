@@ -424,6 +424,19 @@ def test_periodic_flow(test, device):
         np.testing.assert_allclose(change, impulse.sum(axis=0), atol=1e-12)
         test.assertLess(change[0], 0)
         test.assertLess(np.abs(slip).max(), 0.1)
+        resident = example_mixer.PeriodicFlow(initial, len(screen), 0.015)
+        resident.points.assign(screen)
+        resident.target.zero_()
+        resident.step_device()
+        for shift in (0.0, 0.25, 0.5):
+            points = screen + shift
+            target = np.full_like(screen, 0.01 * shift)
+            resident.points.assign(points)
+            resident.target.assign(target)
+            resident.step_device()
+            flow.step(points, target)
+            test.assertTrue(resident.valid.numpy().all())
+            np.testing.assert_allclose(resident.u.numpy(), flow.u.numpy(), atol=1e-12, rtol=0)
         with test.assertRaises(ValueError):
             flow.step(empty, empty)
     for baffled in (False, True):

@@ -46,28 +46,44 @@ class PeriodicFlow:
         shape = self.points.shape
         if points.shape != shape or velocity.shape != shape:
             raise ValueError("Marker count changed")
-        wp.launch(wp.ibm.predict_velocity, self.u.shape, [self.u, self.nu, 1.0, 0, 1], [self.tmp])
-        self.project()
         total = np.zeros(shape)
+        if shape[0]:
+            self.points.assign(points)
+            self.target.assign(velocity)
+        self._advance(total)
         if not shape[0]:
             return total, total.copy()
-        self.points.assign(points)
-        self.target.assign(velocity)
+        if not self.valid.numpy().all():
+            raise ArithmeticError("Incomplete marker stencil")
+        wp.launch(wp.ibm.gather_mac2d_cubic, shape, [self.u, self.points, self.grid], [self.sample])
+        return total, self.sample.numpy() - velocity
+
+    def step_device(self):
+        """Advance without host diagnostics, using the current points and target buffers.
+
+        Populate both buffers before stepping. Check valid after synchronization for
+        fixed geometry. Use step for per-step stencil checks, impulses and slip.
+        """
+        self._advance(None)
+
+    def _advance(self, total):
+        shape = self.points.shape
+        wp.launch(wp.ibm.predict_velocity, self.u.shape, [self.u, self.nu, 1.0, 0, 1], [self.tmp])
+        self.project()
+        if not shape[0]:
+            return
         inputs = [self.u, self.points, self.grid]
         for _ in range(self.corrections):
             wp.launch(wp.ibm.gather_mac2d_cubic, shape, inputs, [self.sample])
             wp.launch(wp.ibm.compute_direct_forcing, shape, [self.sample, self.target, self.gain], [self.impulse])
-            total += self.impulse.numpy()
+            if total is not None:
+                total += self.impulse.numpy()
             self.delta.zero_()
             wp.launch(
                 wp.ibm.scatter_add_mac2d_cubic, shape, [self.points, self.impulse, self.grid], [self.delta, self.valid]
             )
             wp.launch(wp.ibm.add_velocity_increment, self.u.shape, [self.u, self.delta], [self.tmp])
             self.project()
-        if not self.valid.numpy().all():
-            raise ArithmeticError("Incomplete marker stencil")
-        wp.launch(wp.ibm.gather_mac2d_cubic, shape, inputs, [self.sample])
-        return total, self.sample.numpy() - velocity
 
 
 def blades(inner, outer, angle):
