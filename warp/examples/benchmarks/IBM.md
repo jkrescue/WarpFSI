@@ -42,21 +42,32 @@ The 19 Dec 2026 study compared three ways of enforcing the same rotating wall. A
 
 The XLB default IBM settings produced invalid populations at the step-200 check on the smallest grid. All XLB rows use relaxation 0.25 and tolerance 0 with the requested wall speed unchanged. Wall error remained near 25%. Differences in dimension, numerical method, precision and diagnostic overhead preclude an equal-work ranking or an isolated FP32 versus FP64 conclusion.
 
-| Solver | In-plane grid | Median (s) | Tangential L2 | Wall RMS / U | Torque bias |
-|---|---:|---:|---:|---:|---:|
-| Warp-IBM | 192² | 0.6343 | 2.905% | 2.148% | +0.702% |
-| Warp-IBM | 384² | 1.7055 | 1.315% | 1.098% | +0.360% |
-| Warp-IBM | 768² | 11.8915 | 0.616% | 0.554% | +0.195% |
-| VIVSIM | 192² | 0.1809 | 14.180% | 1.538% | +3.572% |
-| VIVSIM | 384² | 1.1442 | 6.917% | 0.782% | +1.766% |
-| VIVSIM | 768² | 14.4181 | 3.302% | 0.398% | +0.878% |
-| XLB | 192² | 4.6480 | 14.260% | 24.975% | -15.972% |
-| XLB | 384² | 28.7819 | 14.370% | 24.950% | -20.937% |
-| XLB | 768² | 200.8860 | 19.661% | 24.950% | -23.151% |
+[Read the nine measurements and tolerance screen](../../../README.md#external-solver-comparison). The screen takes the lowest measured median over grids satisfying the threshold on tangential L2, wall RMS / U and absolute torque bias simultaneously. No interpolation or retuning was performed. Peak unified memory was not recorded under a common protocol.
 
 Wall RMS combines tangential and normal residuals from 4,096 independent bilinear probes per circle and takes the worse circle. Torque bias is the signed relative difference between a control-volume angular momentum estimate and the radial reference torque. These metrics belong to the archived study. The public annulus command above runs Warp only.
 
 [Summary CSV](ibm/comparison.csv) uses fractions for errors and seconds for times. To redraw the [comparison](ibm/comparison.png), install Matplotlib and run `python warp/examples/benchmarks/ibm/plot.py` from the checkout. The third-party adapters and raw fields are outside this repository. The plot reproduces the summary, not a new three-solver run.
+
+## Additional IBM checks
+
+These GB10 pilot studies use separate runs and revisions. The annulus CSV covers only the annulus. The external adapters and raw pilot fields are not distributed here.
+
+**Startup Couette flow (17 Dec 2026).** Two immersed plates, gap H, periodic square of side 2H, Re = 32, νt/H² = 0.25. The reference is the transient analytic velocity profile. Disabling IBM left all six controls at rest. The near-wall shear estimate uses the three nearest layers. The impulse estimate divides the total reaction by twice the plate length and the time step because both sides are wetted.
+
+| Solver | H in cells | Profile L2 | Near-wall shear bias | Impulse shear bias |
+|---|---:|---:|---:|---:|
+| Warp-IBM | 32 | 1.031% | +25.676% | +0.425% |
+| VIVSIM | 32 | 3.691% | -54.432% | +1.971% |
+| Warp-IBM | 64 | 0.495% | +25.297% | +0.209% |
+| VIVSIM | 64 | 1.807% | -49.086% | +0.851% |
+| Warp-IBM | 128 | 0.241% | +25.137% | +0.103% |
+| VIVSIM | 128 | 0.844% | -40.294% | +0.362% |
+
+The regularized wall region affects the nearest velocity samples. Small profile errors alone do not validate local shear. Lattice viscosity also changed with resolution.
+
+**Fixed cylinder (19 Dec 2026).** Re = 100, 32 cells per diameter, 1024² grid. The [summary](../../../README.md#additional-ibm-checks) uses the last 60 of 360 convective time units. Warp-IBM advanced 57,600 steps and VIVSIM 230,400 with different outlet treatments. Lift half-ranges were 0.35665 and 0.37225, respectively. There was no independent same-domain reference or comparable timing protocol.
+
+**Flapping-wing transfer (17 Dec 2026).** Each FP64 batch clears the grid, samples and spreads 262 markers for each of 32 poses at 128 cells per chord. The reported time is the median of six process medians per implementation, each with three warmups and nine timed batches. Warp used CUDA graphs and reused buffers. VIVSIM used JAX JIT with lax.map, rebuilt stencils and returned fresh arrays. Geometry generation, fluid advancement and host readback were excluded. The 288 MiB dense output per batch is not a peak memory measurement.
 
 ## Gradient check
 

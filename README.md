@@ -93,7 +93,57 @@ Keep the full stencil inside x. The y direction wraps periodically. Supply quadr
 
 [Methods and results](warp/examples/benchmarks/IBM.md) · [Raw timings](warp/examples/benchmarks/ibm/replay.json) · [Comparison data](warp/examples/benchmarks/ibm/comparison.csv) · [Gradient check](warp/examples/benchmarks/IBM.md#gradient-check)
 
-### Speed and accuracy
+### External solver comparison
+
+**Three flow cases on NVIDIA GB10.** The rotating annulus has three-way timings at three resolutions. Startup Couette flow and cylinder shedding have two-way physical checks. A separate flapping-wing test times marker transfers only. These archived runs predate the current API.
+
+**Rotating annulus · Re = 40.** A rotating inner wall drives initially still fluid inside a fixed outer wall. All runs use four IBM corrections per step and end at νt/H² = 0.025. Compare the flow against an independent radial solution and the wall velocity against prescribed motion.
+
+- **[Warp-IBM 037f4de](https://github.com/jkrescue/WarpFSI/tree/037f4de94c4934d30fcdd19791b985a50dd169c0)** · 2D staggered projection, FP64, cubic transfer, per-step host diagnostics.
+- **[VIVSIM](https://github.com/haimingz/vivsim/tree/fb84b12f02e18f3b9dfdf738d6a1a318d81539f9)** · JAX + IBM, 2D D2Q9 lattice Boltzmann, FP64 state.
+- **[Autodesk XLB](https://github.com/Autodesk/XLB/tree/f81f882dfc3395552308b56508ba8f28e8cd4ab3)** · native IBM stepper on Warp, FP32 D3Q27, eight physical planes plus eight halo planes. Default settings failed the coarse-grid check. Reported runs use relaxation 0.25 and tolerance 0.
+
+Median synchronized warm time on a shared GB10, 19 Dec 2026. Grid sizes are in-plane. Lower errors and smaller absolute torque bias are better.
+
+| Solver | Grid | Time (s) | Tangential L2 | Wall RMS / U | Torque bias |
+|---|---:|---:|---:|---:|---:|
+| Warp-IBM | 192² | 0.6343 | 2.905% | 2.148% | +0.702% |
+| Warp-IBM | 384² | 1.7055 | 1.315% | 1.098% | +0.360% |
+| Warp-IBM | 768² | 11.8915 | 0.616% | 0.554% | +0.195% |
+| VIVSIM | 192² | 0.1809 | 14.180% | 1.538% | +3.572% |
+| VIVSIM | 384² | 1.1442 | 6.917% | 0.782% | +1.766% |
+| VIVSIM | 768² | 14.4181 | 3.302% | 0.398% | +0.878% |
+| XLB | 192² | 4.6480 | 14.260% | 24.975% | -15.972% |
+| XLB | 384² | 28.7819 | 14.370% | 24.950% | -20.937% |
+| XLB | 768² | 200.8860 | 19.661% | 24.950% | -23.151% |
+
+VIVSIM was fastest on the two smaller grids and had the lowest wall residual throughout. Warp-IBM was fastest on the largest grid and had the smallest flow error and torque bias throughout. XLB's slab workload, precision and wall residual differ substantially. These are configuration-specific times, not a ranking at equal accuracy.
+
+**Cost at a specified tolerance.** Requiring all three errors to stay within 5% gives 0.6343 s for Warp-IBM (192²) and 14.4181 s for VIVSIM (768²). XLB did not meet the threshold. At 2%, only Warp-IBM passed (384², 1.7055 s at the lowest passing resolution). This screen covers only the sampled grids.
+
+**Peak memory** was not measured consistently across the three solvers. No memory ranking is available. [Protocol, revisions and limitations](warp/examples/benchmarks/IBM.md#external-baselines) · [Timing quartiles and errors](warp/examples/benchmarks/ibm/comparison.csv)
+
+<details>
+<summary>View the three-grid comparison chart</summary>
+
+[![Historical GB10 study comparing warm time, tangential error and wall velocity error on three grids](warp/examples/benchmarks/ibm/comparison.png)](warp/examples/benchmarks/IBM.md#external-baselines)
+
+</details>
+
+### Additional IBM checks
+
+| Archived test | Warp-IBM | VIVSIM (JAX) | Quantity |
+|---|---:|---:|---|
+| Startup Couette, Re = 32, 64² | 1.031% | 3.691% | Velocity profile relative L2 |
+| Startup Couette, Re = 32, 128² | 0.495% | 1.807% | Velocity profile relative L2 |
+| Startup Couette, Re = 32, 256² | 0.241% | 0.844% | Velocity profile relative L2 |
+| Fixed cylinder, Re = 100, 1024² | 1.46772 | 1.43555 | Mean drag coefficient |
+| Fixed cylinder, Re = 100, 1024² | 0.17131 | 0.16755 | Lift Strouhal number |
+| Flapping wing, 768², 32 poses | 2.120 ms | 6.618 ms | Transfer batch only, no flow step |
+
+The cylinder values are observables, not errors. The time steps and outlets differed. XLB has no corresponding measurements in this table. [Additional test conditions and caveats](warp/examples/benchmarks/IBM.md#additional-ibm-checks)
+
+### Warp-only acceleration
 
 How much time does CUDA graph replay save for the same immersed boundary update? The baseline launches each Warp kernel directly. Both paths use FP64 and integrate a rotating annulus to the same physical time. The error column compares tangential velocity with an independent radial diffusion solution.
 
@@ -110,12 +160,6 @@ Median of six alternating pairs per grid. Lower time and error are better.
 ```bash
 python -m warp.examples.benchmarks.benchmark_ibm --gap 32 64 128 --basis catmull_rom
 ```
-
-### External solver comparison
-
-[![Historical GB10 study comparing warm time, tangential error and wall velocity error on three grids](warp/examples/benchmarks/ibm/comparison.png)](warp/examples/benchmarks/IBM.md#external-baselines)
-
-The [19 Dec comparison](warp/examples/benchmarks/IBM.md#external-baselines) used an earlier Warp-IBM revision with per-step host diagnostics. Warp-IBM had the smallest tangential error and VIVSIM the smallest wall error on all three grids. XLB used a 3D slab with adjusted IBM settings. Its wall error stayed near 25%. The configurations differ in workload and precision, so their times do not establish an equal-accuracy speed ranking.
 
 ### Differentiable design
 
