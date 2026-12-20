@@ -4,6 +4,7 @@
 """Immersed boundary transfers on a two-dimensional staggered grid."""
 
 import math
+from typing import Literal
 
 import warp as wp
 from warp._src.context import register_api_function
@@ -124,44 +125,83 @@ def cubic_weight(x: wp.float64, i: int):
 
 
 @wp.func
-def valid_cubic_stencil(u: _Field, k: int, x: wp.float64, y: wp.float64):
+def valid_four_point_stencil(u: _Field, k: int, x: wp.float64, y: wp.float64):
     return valid_stencil(u, k, x, y) and x >= wp.float64(1.0) and x < wp.float64(u.shape[1] - 2) and u.shape[2] >= 4
 
 
 @wp.func
+def peskin4_weight(x: wp.float64, i: int):
+    """Peskin's four-point regularized delta in index units (Acta Numerica, 2002)."""
+    r = wp.abs(x - wp.float64(i))
+    one = wp.float64(1.0)
+    if r < one:
+        return (wp.float64(3.0) - wp.float64(2.0) * r + wp.sqrt(one + wp.float64(4.0) * r * (one - r))) / wp.float64(
+            8.0
+        )
+    if r < wp.float64(2.0):
+        # Rationalize the outer branch to avoid cancellation near the edge.
+        t = wp.float64(2.0) - r
+        return t * t / (one + wp.float64(2.0) * t + wp.sqrt(one + wp.float64(4.0) * t * (one - t)))
+    return wp.float64(0.0)
+
+
+def _four_point_transfer(weight):
+    @wp.func
+    def sample(u: _Field, k: int, x: wp.float64, y: wp.float64):
+        """Four-point gather in component index coordinates. Invalid inputs yield NaN."""
+        if not valid_four_point_stencil(u, k, x, y):
+            return wp.float64(wp.nan)
+        i, j = int(wp.floor(x)) - 1, int(wp.floor(y)) - 1
+        n = u.shape[2]
+        value = wp.float64(0.0)
+        for a in range(4):
+            for b in range(4):
+                w = weight(x, i + a) * weight(y, j + b)
+                value += w * u[k, i + a, ((j + b) % n + n) % n]
+        return value
+
+    @wp.func
+    def spread(out: _Field, k: int, x: wp.float64, y: wp.float64, value: wp.float64):
+        """Atomic transpose gather. Return False without writing on invalid input."""
+        if not valid_four_point_stencil(out, k, x, y):
+            return False
+        i, j = int(wp.floor(x)) - 1, int(wp.floor(y)) - 1
+        n = out.shape[2]
+        for a in range(4):
+            for b in range(4):
+                w = weight(x, i + a) * weight(y, j + b)
+                wp.atomic_add(out, k, i + a, ((j + b) % n + n) % n, w * value)
+        return True
+
+    @wp.func_replay(spread)
+    def _replay(out: _Field, k: int, x: wp.float64, y: wp.float64, value: wp.float64):
+        # Warp re-evaluates a function's return value during reverse mode.
+        # Reproduce the validity predicate without applying atomic updates twice.
+        return valid_four_point_stencil(out, k, x, y)
+
+    return sample, spread
+
+
+_sample_cubic, _spread_cubic = _four_point_transfer(cubic_weight)
+_sample_peskin4, _spread_peskin4 = _four_point_transfer(peskin4_weight)
+
+
+@wp.func
 def sample_cubic_periodic_y(u: _Field, k: int, x: wp.float64, y: wp.float64):
-    """Bicubic gather in component index coordinates. Invalid inputs yield NaN."""
-    if not valid_cubic_stencil(u, k, x, y):
-        return wp.float64(wp.nan)
-    i, j = int(wp.floor(x)) - 1, int(wp.floor(y)) - 1
-    n = u.shape[2]
-    value = wp.float64(0.0)
-    for a in range(4):
-        for b in range(4):
-            w = cubic_weight(x, i + a) * cubic_weight(y, j + b)
-            value += w * u[k, i + a, ((j + b) % n + n) % n]
-    return value
+    """Catmull-Rom gather in component index coordinates. Invalid inputs yield NaN."""
+    return _sample_cubic(u, k, x, y)
 
 
 @wp.func
 def spread_add_cubic_periodic_y(out: _Field, k: int, x: wp.float64, y: wp.float64, value: wp.float64):
-    """Atomic transpose gather. Return False without writing on invalid input."""
-    if not valid_cubic_stencil(out, k, x, y):
-        return False
-    i, j = int(wp.floor(x)) - 1, int(wp.floor(y)) - 1
-    n = out.shape[2]
-    for a in range(4):
-        for b in range(4):
-            w = cubic_weight(x, i + a) * cubic_weight(y, j + b)
-            wp.atomic_add(out, k, i + a, ((j + b) % n + n) % n, w * value)
-    return True
+    """Atomic transpose of Catmull-Rom gather. Invalid inputs return False without writing."""
+    return _spread_cubic(out, k, x, y, value)
 
 
 @wp.func_replay(spread_add_cubic_periodic_y)
 def _replay_cubic(out: _Field, k: int, x: wp.float64, y: wp.float64, value: wp.float64):
-    # Warp re-evaluates a function's return value during reverse mode.
-    # Reproduce the validity predicate without applying atomic updates twice.
-    return valid_cubic_stencil(out, k, x, y)
+    # The public wrapper also needs a side-effect-free replay.
+    return valid_four_point_stencil(out, k, x, y)
 
 
 @wp.kernel
@@ -269,6 +309,31 @@ gather_mac2d, scatter_add_mac2d, coupled_correction = _transfer_kernels(
 gather_mac2d_cubic, scatter_add_mac2d_cubic, coupled_correction_cubic = _transfer_kernels(
     sample_cubic_periodic_y, spread_add_cubic_periodic_y
 )
+_Basis = Literal["linear", "catmull_rom", "peskin4"]
+_TRANSFERS = {
+    "linear": (gather_mac2d, scatter_add_mac2d, coupled_correction),
+    "catmull_rom": (gather_mac2d_cubic, scatter_add_mac2d_cubic, coupled_correction_cubic),
+    "peskin4": _transfer_kernels(_sample_peskin4, _spread_peskin4),
+}
+
+
+def _select_transfer(basis: _Basis):
+    if not isinstance(basis, str) or basis not in _TRANSFERS:
+        raise ValueError("Expected linear, catmull_rom or peskin4 for the transfer basis")
+    return _TRANSFERS[basis]
+
+
+def get_transfer_kernels(basis: _Basis):
+    """Return a matched (gather, scatter_add) kernel pair for a 2D MAC grid.
+
+    Select once on the host and launch both kernels over (marker_count, 2).
+    Linear uses two nodes per axis. Both catmull_rom (cardinal interpolation)
+    and peskin4 (regularized delta) use four. Stencils must fit in x and wrap
+    periodically in y. Scatter is the unweighted transpose. Include quadrature
+    and cell-volume factors in the supplied values as needed.
+    """
+    gather, scatter, _ = _select_transfer(basis)
+    return gather, scatter
 
 
 @wp.kernel

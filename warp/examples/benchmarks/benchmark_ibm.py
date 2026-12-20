@@ -55,9 +55,9 @@ def errors(raw, h):
     return np.linalg.norm(tangent - exact) / np.linalg.norm(exact), np.sqrt(np.mean(radial**2))
 
 
-def benchmark(h):
+def benchmark(h, basis="catmull_rom"):
     points, target = boundaries(h)
-    flow = PeriodicFlow(np.zeros((2, 6 * h, 6 * h)), len(points), SPEED * h / RE, 4)
+    flow = PeriodicFlow(np.zeros((2, 6 * h, 6 * h)), len(points), SPEED * h / RE, 4, basis=basis)
     flow.points.assign(points)
     flow.target.assign(target)
     steps = round(TAU * RE * h / SPEED)
@@ -97,6 +97,7 @@ def benchmark(h):
     tangential, radial = errors(baseline, h)
     return {
         "gap": h,
+        "basis": basis,
         "steps": steps,
         "tangential_l2": tangential,
         "radial_rms": radial,
@@ -112,9 +113,10 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--gap", type=int, choices=(32, 64, 128), nargs="+", default=[32, 64, 128])
     parser.add_argument("--device", default="cuda:0")
+    parser.add_argument("--basis", choices=("linear", "catmull_rom", "peskin4"), default="catmull_rom")
     args = parser.parse_args()
     with wp.ScopedDevice(args.device):
         if not wp.get_device().is_cuda:
             parser.error("CUDA graph replay requires a CUDA device")
         for gap in args.gap:
-            print(json.dumps(benchmark(gap), allow_nan=False), flush=True)
+            print(json.dumps(benchmark(gap, args.basis), allow_nan=False), flush=True)

@@ -57,6 +57,7 @@ from warp._src.ibm.transfer import compute_direct_forcing as compute_direct_forc
 from warp._src.ibm.transfer import compute_slip_components as compute_slip_components
 from warp._src.ibm.transfer import gather_mac2d as gather_mac2d
 from warp._src.ibm.transfer import gather_mac2d_cubic as gather_mac2d_cubic
+from warp._src.ibm.transfer import get_transfer_kernels as get_transfer_kernels
 from warp._src.ibm.transfer import mac_index as mac_index
 from warp._src.ibm.transfer import make_grid_2d as make_grid_2d
 from warp._src.ibm.transfer import sample_cubic_periodic_y as sample_cubic_periodic_y

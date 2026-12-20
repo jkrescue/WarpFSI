@@ -52,6 +52,7 @@ import warp as wp
 import warp.ibm
 
 with wp.ScopedDevice("cuda:0"):
+    gather, scatter = wp.ibm.get_transfer_kernels("peskin4")
     grid = wp.ibm.make_grid_2d()
     u = wp.ones((2, 8, 8), dtype=wp.float64)
     x = wp.array([[3.25, 4.75]], dtype=wp.float64)
@@ -63,9 +64,9 @@ with wp.ScopedDevice("cuda:0"):
     valid = wp.empty(x.shape, dtype=wp.int32)
 
     with wp.Tape() as tape:
-        wp.launch(wp.ibm.gather_mac2d, x.shape, inputs=[u, x, grid], outputs=[sampled])
+        wp.launch(gather, x.shape, inputs=[u, x, grid], outputs=[sampled])
         wp.launch(wp.ibm.compute_direct_forcing, x.shape, inputs=[sampled, wall, gain], outputs=[impulse])
-        wp.launch(wp.ibm.scatter_add_mac2d, x.shape, inputs=[x, impulse, grid], outputs=[delta, valid])
+        wp.launch(scatter, x.shape, inputs=[x, impulse, grid], outputs=[delta, valid])
 
     assert valid.numpy().all()
     tape.backward(grads={delta: wp.ones_like(delta)})
@@ -74,7 +75,19 @@ with wp.ScopedDevice("cuda:0"):
     print("Gain derivative", gain.grad.numpy())  # [-2.]
 ```
 
-The all-ones seed gives every face equal weight. The interpolation weights sum to one, so the total is `-2 * gain`. This example stops before pressure projection. [Notebook 01](recipes/01_marker_transfer_and_gain_gradient.ipynb) adds a custom wall law inside a Warp kernel and checks its derivative with central differences.
+The all-ones seed gives every face equal weight. The interpolation weights sum to one, so the total is `-2 * gain`. This example stops before pressure projection. [Notebook 01](recipes/01_marker_transfer_and_gain_gradient.ipynb) implements quadratic drag on a moving porous screen and checks the impulse derivative against an analytic expression and central differences for all three kernels.
+
+### Choosing a 2D transfer kernel
+
+`wp.ibm.get_transfer_kernels` pairs velocity interpolation with its transpose for spreading. Select the pair once before stepping. The example uses direct forcing. Replace `compute_direct_forcing` with your own Warp kernel to change the force law independently.
+
+| Basis | Faces per component | Properties |
+|---|---:|---|
+| `linear` | 2 × 2 | Local bilinear interpolation, nonnegative weights |
+| `catmull_rom` | 4 × 4 | Interpolates nodal values exactly, allows negative weights |
+| `peskin4` | 4 × 4 | [Peskin's regularized delta](https://doi.org/10.1017/S0962492902000077), nonnegative weights, smooths even at nodes |
+
+Keep the full stencil inside x. The y direction wraps periodically. Supply quadrature and cell-volume factors in the spread values when required. For `advance_coupled`, use `basis="peskin4"` to change the default Catmull–Rom pair. Omit the legacy `cubic` flag when specifying `basis`.
 
 ## Benchmarks
 
@@ -95,7 +108,7 @@ Median of six alternating pairs per grid. Lower time and error are better.
 | 768² | 3,200 | 10.0776 s | 9.6237 s | 1.05× | 0.616% |
 
 ```bash
-python -m warp.examples.benchmarks.benchmark_ibm --gap 32 64 128
+python -m warp.examples.benchmarks.benchmark_ibm --gap 32 64 128 --basis catmull_rom
 ```
 
 ### External solver comparison
@@ -179,7 +192,7 @@ python -m warp.examples.ibm.example_coast --device cuda:0
 | Task | Warp entry points | Convention |
 |---|---|---|
 | Define a staggered grid | [`make_grid_2d`](warp/_src/ibm/transfer.py) | Face velocities have shape `(2, nx, ny)`. Positions and impulses have shape `(markers, 2)`. |
-| Exchange momentum | [`gather_mac2d`, `compute_direct_forcing`, `scatter_add_mac2d`](warp/_src/ibm/transfer.py) | Zero the increment before accumulation. Pair cubic gather with cubic scatter. Keep the full stencil inside x. |
+| Exchange momentum | [`gather_mac2d`, `compute_direct_forcing`, `scatter_add_mac2d`](warp/_src/ibm/transfer.py) | Zero the increment before accumulation. Use the same basis for both transfers. Keep the full stencil inside x. |
 | Prescribe a 3D wall | [`solid_fraction`, `penalize_mac3d`](warp/_src/ibm/volume.py) | Three lower-face samples per cell in `wp.vec3d`. Use negative distance inside and positive smoothing half-width. |
 | Exchange 3D modal momentum | [`accumulate_modal_moments_mac3d`](warp/_src/ibm/volume.py) | Launch over (nx, ny) with a unit-speed wall field and a zeroed pair of FP64 sums. See [rotor exchange](warp/examples/ibm/example_coast.py). |
 | Advance the 2D fluid | [`predict_velocity`](warp/_src/ibm/flow.py), [`PressureProjector`](warp/_src/ibm/projection.py) | Reuse one projector per stream. The optional FFT backend requires CuPy on CUDA. |

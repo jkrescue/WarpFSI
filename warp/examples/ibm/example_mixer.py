@@ -18,7 +18,8 @@ class PeriodicFlow:
     Pass one marker per unit length. An empty boundary gives the free-flow control.
     """
 
-    def __init__(self, initial, count, viscosity, corrections=4):
+    def __init__(self, initial, count, viscosity, corrections=4, *, basis="catmull_rom"):
+        self.gather, self.scatter = wp.ibm.get_transfer_kernels(basis)
         n = initial.shape[1]
         if initial.shape != (2, n, n) or corrections < 1 or not 0 < viscosity < 0.25:
             raise ValueError("Expected square MAC data, positive corrections and 0 < viscosity < 0.25")
@@ -54,7 +55,7 @@ class PeriodicFlow:
             return total, total.copy()
         if not self.valid.numpy().all():
             raise ArithmeticError("Incomplete marker stencil")
-        wp.launch(wp.ibm.gather_mac2d_cubic, shape, [self.u, self.points, self.grid], [self.sample])
+        wp.launch(self.gather, shape, [self.u, self.points, self.grid], [self.sample])
         return total, self.sample.numpy() - velocity
 
     def step_device(self):
@@ -75,11 +76,11 @@ class PeriodicFlow:
         # Alternate scratch and output without changing captured buffer addresses.
         src, dst = self.u, self.tmp
         for _ in range(self.corrections):
-            wp.launch(wp.ibm.gather_mac2d_cubic, shape, [src, self.points, self.grid], [self.sample])
+            wp.launch(self.gather, shape, [src, self.points, self.grid], [self.sample])
             wp.launch(wp.ibm.compute_direct_forcing, shape, [self.sample, self.target, self.gain], [self.impulse])
             if total is not None:
                 total += self.impulse.numpy()
-            wp.launch(wp.ibm.scatter_add_mac2d_cubic, shape, [self.points, self.impulse, self.grid], [src, self.valid])
+            wp.launch(self.scatter, shape, [self.points, self.impulse, self.grid], [src, self.valid])
             self.project(src, dst)
             src, dst = dst, src
         if src is not self.u:

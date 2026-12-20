@@ -23,11 +23,16 @@ def advance_coupled(
     *,
     tape=None,
     iters=6,
-    cubic=True,
+    cubic=None,
+    basis: transfer._Basis | None = None,
     conservative=True,
     inlet_speed=None,
 ):
     """Advance a translating boundary or rotating disk and return fresh (velocity, body) Warp arrays.
+
+    Choose the transfer basis with "linear", "catmull_rom" (default) or
+    "peskin4". The existing cubic flag selects Catmull-Rom when true and
+    linear when false. Supply at most one of basis and cubic.
 
     q has one (y), two (x,y) or three (x,y,angle) vec2d rows of position
     and rate. Use FP64 force rows in that order. material holds [m,c,k]
@@ -39,6 +44,11 @@ def advance_coupled(
     for correction i, including quadrature weights. Pass the active tape
     when recording. Values remain on device.
     """
+    if basis is not None and cubic is not None:
+        raise ValueError("Supply either basis or cubic, not both")
+    if basis is None:
+        basis = "catmull_rom" if cubic is None or cubic else "linear"
+    _, _, kernel = transfer._select_transfer(basis)
     n = plan.n
     dim = q.shape[0]
     if dim not in (1, 2, 3) or type(iters) is not int or iters < 1 or not math.isfinite(dt) or dt <= 0:
@@ -97,7 +107,6 @@ def advance_coupled(
             outputs=[pred],
         )
         fluid = project(pred)
-        kernel = transfer.coupled_correction_cubic if cubic else transfer.coupled_correction
         for i in range(iters):
             delta = wp.zeros_like(u, requires_grad=grad)
             impulse = wp.zeros(max(2, dim), dtype=wp.float64, requires_grad=grad)

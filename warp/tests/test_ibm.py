@@ -51,6 +51,70 @@ def test_staggered(test, device):
     np.testing.assert_allclose(x.grad.numpy(), [[2.0, 2.0]])
 
 
+def test_transfer_bases(test, device):
+    """Check overlapping stencils across the seam and the position adjoint."""
+    with test.assertRaises(ValueError):
+        wp.ibm.get_transfer_kernels("unknown")
+    with wp.ScopedDevice(device):
+        grid = wp.ibm.make_grid_2d()
+        u = wp.array(np.random.default_rng(71).normal(size=(2, 8, 8)), dtype=wp.float64)
+        points = np.array([[3.23, -0.34], [4.62, 7.8]])
+        x = wp.array(points, dtype=wp.float64, requires_grad=True)
+        f = wp.array([[0.8, -0.3], [-0.5, 1.1]], dtype=wp.float64)
+        valid = wp.empty(x.shape, dtype=wp.int32)
+        for basis in ("linear", "catmull_rom", "peskin4"):
+            gather, scatter = wp.ibm.get_transfer_kernels(basis)
+            delta = wp.zeros_like(u, requires_grad=True)
+
+            def work(coords, gather=gather):
+                v = wp.empty_like(f)
+                wp.launch(gather, x.shape, [u, wp.array(coords, dtype=wp.float64), grid], [v])
+                return np.sum(v.numpy() * f.numpy())
+
+            with wp.Tape() as tape:
+                wp.launch(scatter, x.shape, [x, f, grid], [delta, valid])
+            before = delta.numpy().copy()
+            np.testing.assert_array_equal(valid.numpy(), 1)
+            np.testing.assert_allclose(before.sum(axis=(1, 2)), f.numpy().sum(axis=0), atol=1e-13, rtol=0)
+            test.assertAlmostEqual(work(points), np.sum(before * u.numpy()), places=12)
+            x.grad.zero_()
+            tape.backward(grads={delta: u})
+            np.testing.assert_array_equal(delta.numpy(), before)
+            for idx in np.ndindex(points.shape):
+                dx = np.zeros_like(points)
+                dx[idx] = 1e-6
+                fd = (work(points + dx) - work(points - dx)) / 2e-6
+                test.assertAlmostEqual(x.grad.numpy()[idx], fd, delta=1e-8)
+
+
+def test_peskin_weights(test, device):
+    """Check Peskin's four defining conditions on each staggered axis."""
+    with wp.ScopedDevice(device):
+        _, scatter = wp.ibm.get_transfer_kernels("peskin4")
+        grid = wp.ibm.make_grid_2d()
+        valid = wp.empty((1, 2), dtype=wp.int32)
+        f = wp.ones((1, 2), dtype=wp.float64)
+        for pos in ((3.0, 4.0), (3.25, 4.73), (3.5, 4.5)):
+            x = wp.array([pos], dtype=wp.float64)
+            delta = wp.zeros((2, 8, 8), dtype=wp.float64)
+            wp.launch(scatter, x.shape, [x, f, grid], [delta, valid])
+            for k, field in enumerate(delta.numpy()):
+                test.assertGreaterEqual(field.min(), 0)
+                for axis in range(2):
+                    w = field.sum(axis=1 - axis)
+                    index = pos[axis] - 0.5 * (k != axis)
+                    test.assertAlmostEqual(w[::2].sum(), 0.5, places=13)
+                    test.assertAlmostEqual(w[1::2].sum(), 0.5, places=13)
+                    test.assertAlmostEqual(w @ np.arange(8), index, places=13)
+                    test.assertAlmostEqual(w @ w, 0.375, places=13)
+        for shape, pos in [((2, 8, 8), (0.75, 3.0)), ((2, 8, 3), (3.0, 1.0))]:
+            delta = wp.zeros(shape, dtype=wp.float64)
+            x = wp.array([pos], dtype=wp.float64)
+            wp.launch(scatter, x.shape, [x, f, grid], [delta, valid])
+            np.testing.assert_array_equal(valid.numpy(), 0)
+            np.testing.assert_array_equal(delta.numpy(), 0)
+
+
 def test_power(test, device):
     """Overlapping marker stencils cross the periodic seam."""
     grid = wp.ibm.make_grid_2d()
@@ -243,7 +307,7 @@ def test_fft_streams(test, device, inlet):
         np.testing.assert_allclose(phi.numpy(), reference.solve(data), atol=1e-10, rtol=1e-11)
 
 
-def test_correction_gains(test, device):
+def test_correction_gains(test, device, basis=None):
     """Differentiate each sweep and marker independently through the pressure solve."""
     n = 16
     with wp.ScopedDevice(device):
@@ -256,8 +320,26 @@ def test_correction_gains(test, device):
         nu = wp.array([0.02], dtype=wp.float64)
 
         def step(gain, tape=None):
-            return wp.ibm.advance_coupled(plan, u, q, markers, force, 0, material, nu, gain, 0.5, tape=tape, iters=2)
+            return wp.ibm.advance_coupled(
+                plan, u, q, markers, force, 0, material, nu, gain, 0.5, tape=tape, iters=2, basis=basis
+            )
 
+        if basis is None:
+            with test.assertRaisesRegex(ValueError, "not both"):
+                wp.ibm.advance_coupled(
+                    plan,
+                    u,
+                    q,
+                    markers,
+                    force,
+                    0,
+                    material,
+                    nu,
+                    wp.ones(1, dtype=wp.float64),
+                    0.5,
+                    cubic=True,
+                    basis="linear",
+                )
         for shape in ((1,), (2,)):
             shared = wp.ones(shape, dtype=wp.float64)
             rows = wp.ones((2, *shape), dtype=wp.float64)
@@ -783,6 +865,9 @@ add_function_test(TestIBM, "test_modal_moments", test_modal_moments, devices=dev
 add_function_test(TestIBM, "test_free_rotor", test_free_rotor, devices=devices)
 add_function_test(TestIBM, "test_volume_flow", test_volume_flow, devices=devices)
 add_function_test(TestIBM, "test_staggered", test_staggered, devices=devices)
+add_function_test(TestIBM, "test_transfer_bases", test_transfer_bases, devices=devices)
+add_function_test(TestIBM, "test_peskin_weights", test_peskin_weights, devices=devices)
+add_function_test(TestIBM, "test_peskin_coupling", test_correction_gains, devices=devices, basis="peskin4")
 add_function_test(TestIBM, "test_power", test_power, devices=devices)
 add_function_test(TestIBM, "test_invalid_stencil", test_invalid_stencil, devices=devices)
 

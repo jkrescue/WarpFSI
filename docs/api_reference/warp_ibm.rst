@@ -25,6 +25,7 @@ API
    compute_slip_components
    gather_mac2d
    gather_mac2d_cubic
+   get_transfer_kernels
    integrate_checkpointed
    mac_index
    make_grid_2d
