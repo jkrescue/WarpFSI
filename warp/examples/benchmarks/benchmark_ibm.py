@@ -83,18 +83,26 @@ def benchmark(h):
             raise ArithmeticError("Invalid marker stencil or velocity")
         return elapsed, field
 
+    # Warm up both paths before measuring six alternating pairs.
     _, baseline = run(False)
+    _, replay = run(True)
+    np.testing.assert_allclose(replay, baseline, rtol=0, atol=1e-9 * SPEED)
+    eager = []
     times = []
-    for _ in range(6):
-        seconds, field = run(True)
-        np.testing.assert_allclose(field, baseline, rtol=0, atol=1e-9 * SPEED)
-        times.append(seconds)
+    for pair in range(6):
+        for graph in (False, True) if pair % 2 == 0 else (True, False):
+            seconds, field = run(graph)
+            np.testing.assert_allclose(field, baseline, rtol=0, atol=1e-9 * SPEED)
+            (times if graph else eager).append(seconds)
     tangential, radial = errors(baseline, h)
     return {
         "gap": h,
         "steps": steps,
         "tangential_l2": tangential,
         "radial_rms": radial,
+        "eager_seconds": eager,
+        "eager_quartiles_s": np.percentile(eager, [25, 50, 75]).tolist(),
+        "speedup": float(np.median(eager) / np.median(times)),
         "seconds": times,
         "quartiles_s": np.percentile(times, [25, 50, 75]).tolist(),
     }

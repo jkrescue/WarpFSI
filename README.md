@@ -5,7 +5,7 @@
 [![Jupyter](https://img.shields.io/badge/Jupyter-14%20recipes-cc5116?style=flat-square&logo=jupyter&logoColor=white)](#gpu-recipes)
 [![License](https://img.shields.io/badge/License-Apache%202.0-3768a6?style=flat-square)](LICENSE.md)
 
-[Installation](#build) · [Quickstart](#quickstart) · [Fluid–structure interaction](#fluid-structure-interaction) · [Notebooks](#gpu-recipes) · [Benchmarks](#benchmarks) · [Examples](#running-examples) · [API](#api-guide) · [中文研究说明](recipes/README.md)
+[Installation](#build) · [Quickstart](#quickstart) · [Benchmarks](#benchmarks) · [Fluid–structure interaction](#fluid-structure-interaction) · [Notebooks](#gpu-recipes) · [Examples](#running-examples) · [API](#api-guide) · [中文研究说明](recipes/README.md)
 
 [![Two immersed hydrofoils with prescribed heave and pitch. Dots mark the moving boundaries. Colors show signed vorticity.](recipes/assets/tandem.gif)](recipes/05_tandem_foil_phase_and_wake_interference.ipynb)
 
@@ -76,6 +76,39 @@ with wp.ScopedDevice("cuda:0"):
 
 The all-ones seed gives every face equal weight. The interpolation weights sum to one, so the total is `-2 * gain`. This example stops before pressure projection. [Notebook 01](recipes/01_marker_transfer_and_gain_gradient.ipynb) adds a custom wall law inside a Warp kernel and checks its derivative with central differences.
 
+## Benchmarks
+
+[Methods and results](warp/examples/benchmarks/IBM.md) · [Raw timings](warp/examples/benchmarks/ibm/replay.json) · [Comparison data](warp/examples/benchmarks/ibm/comparison.csv) · [Gradient check](warp/examples/benchmarks/IBM.md#gradient-check)
+
+### Speed and accuracy
+
+How much time does CUDA graph replay save for the same immersed boundary update? The baseline launches each Warp kernel directly. Both paths use FP64 and integrate a rotating annulus to the same physical time. The error column compares tangential velocity with an independent radial diffusion solution.
+
+**NVIDIA GB10 · CUDA 13 · shared GPU · 20 Dec 2026**
+
+Median of six alternating pairs per grid. Lower time and error are better.
+
+| Grid | Steps | Direct | CUDA graph | Speedup | Relative L2 error |
+|---|---:|---:|---:|---:|---:|
+| 192² | 800 | 0.4401 s | 0.3718 s | 1.18× | 2.905% |
+| 384² | 1,600 | 1.3329 s | 1.1758 s | 1.13× | 1.315% |
+| 768² | 3,200 | 10.0776 s | 9.6237 s | 1.05× | 0.616% |
+
+```bash
+python -m warp.examples.benchmarks.benchmark_ibm --gap 32 64 128
+```
+
+### External solver comparison
+
+[![Historical GB10 study comparing warm time, tangential error and wall velocity error on three grids](warp/examples/benchmarks/ibm/comparison.png)](warp/examples/benchmarks/IBM.md#external-baselines)
+
+The [19 Dec comparison](warp/examples/benchmarks/IBM.md#external-baselines) used an earlier Warp-IBM revision with per-step host diagnostics. Warp-IBM had the smallest tangential error and VIVSIM the smallest wall error on all three grids. XLB used a 3D slab with adjusted IBM settings. Its wall error stayed near 25%. The configurations differ in workload and precision, so their times do not establish an equal-accuracy speed ranking.
+
+### Differentiable design
+
+- **Gradient accuracy.** Against centered differences at a log step of 0.001, the relative differences were 8.29e−6 for stiffness and 9.60e−8 for damping. [Run the check](warp/examples/benchmarks/IBM.md#gradient-check).
+- **Long-term response.** The lowest startup objective failed the late period check. An intermediate design passed and reduced later mean square displacement by 29.2% at this operating point. [Inspect the trajectories](warp/examples/benchmarks/IBM.md#spring-mounted-cylinder) or [run Notebook 14](recipes/14_cylinder_support_design_and_validation.ipynb).
+
 ## Fluid-structure interaction
 
 **Can a lateral force and a torque reduce disk vibration?** The disk moves in x and y and rotates against a torsional spring. IBM transfers fluid impulses to all three coordinates. The objective combines lateral displacement, rim travel and actuator effort.
@@ -127,18 +160,6 @@ python -m jupyterlab
 | [<img src="recipes/assets/spin.png" width="265" alt="Spinning sphere and exterior sensors">](recipes/12_spinning_sphere_speed_inference.ipynb)<br>[12 · Spinning sphere speed inference](recipes/12_spinning_sphere_speed_inference.ipynb) | Infer equatorial speed from exterior swirl | Verify the full derivative and perturb the observation |
 | [<img src="recipes/assets/coast.png" width="265" alt="Opposite angular impulses and speed decay">](recipes/13_free_rotor_inertia_design.ipynb)<br>[13 · Free rotor inertia design](recipes/13_free_rotor_inertia_design.ipynb) | Let fluid torque slow a sphere on a fixed shaft | Audit impulse and energy, verify inertia sensitivity and transfer a design to 96³ |
 | [<img src="recipes/assets/support_response.png" width="265" alt="Late cylinder displacement">](recipes/14_cylinder_support_design_and_validation.ipynb)<br>[14 · Spring and damper design](recipes/14_cylinder_support_design_and_validation.ipynb) | Differentiate a two-way cylinder response | Check feasible derivatives and compare two late windows |
-
-## Benchmarks
-
-[Protocol, timings and limitations](warp/examples/benchmarks/IBM.md) · [GPU benchmark source](warp/examples/benchmarks/benchmark_ibm.py)
-
-```bash
-python -m warp.examples.benchmarks.benchmark_ibm --gap 32
-python -m warp.examples.ibm.example_support --validate runs/support
-```
-
-- **Rotating annulus** checks tangential velocity against a radial diffusion solution and times six CUDA graph replays. Start here for a quick GPU check. On GB10, tangential L2 error fell from 2.905% at 192² to 0.616% at 768².
-- **Support design** uses a longer, checkpointed optimization and three 115,200-step trajectories. On GB10 the lowest startup objective failed the late period check. An intermediate design passed and reduced late mean square displacement by 29.2% at this operating point. [Notebook 14](recipes/14_cylinder_support_design_and_validation.ipynb) separates the gradient check from the optional long runs.
 
 ## Running examples
 

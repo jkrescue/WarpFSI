@@ -16,15 +16,74 @@ Two concentric immersed circles of radii H and 2H enclose initially stationary f
 
 The reference integrates the axisymmetric diffusion equation for tangential speed with 512 radial intervals, including the curvature term −v/r². The relative L2 norm uses **tangential velocity** at all cell centers strictly between the walls. The radial RMS is normalized by U. Neither measures wall slip or torque.
 
-Each grid starts with an uncaptured integration. Six synchronized CUDA graph replays start from rest and check both velocity components against that integration. The tolerance is 10⁻⁹ U per face. JSON output includes all six times and the 25th, 50th and 75th percentiles in seconds. Timing excludes setup, compilation, graph capture, host readback and load diagnostics. The geometry and targets remain fixed. Use the mixer example for time-dependent wall motion.
+### Paired speed test
 
-GB10 (Linux ARM64, CUDA 13, shared GPU), 2026-12-20. Times are local observations. Use an idle GPU when comparing revisions.
+**Baseline** is direct device-side stepping with `PeriodicFlow.step_device()`. **Replay** captures that same step in a CUDA graph. Both use the same FP64 kernels, four corrections, five projections, geometry and fixed wall targets. Both start from rest. This isolates launch overhead. It does not measure the benefit of changing the discretization.
 
-| H | Grid | Steps | Tangential L2 error | Radial RMS / U | Median s [Q1, Q3] |
-|---:|---:|---:|---:|---:|---:|
-| 32 | 192² | 800 | 2.905% | 0.1132% | 0.3750 [0.3750, 0.3751] |
-| 64 | 384² | 1600 | 1.315% | 0.0453% | 1.1520 [1.1516, 1.1522] |
-| 128 | 768² | 3200 | 0.616% | 0.0186% | 9.6052 [9.6048, 9.6063] |
+Warm up each path, then alternate which runs first in six pairs. Synchronize the GPU at each timing boundary. Check both face velocity components after every integration against the first direct result within 10⁻⁹ U. Setup, compilation, capture, host transfers and load diagnostics are excluded. Speedup is the ratio of medians. The reference calculation runs outside the timer.
+
+GB10 · Linux ARM64 · CUDA 13 · driver 580.126.09 · shared GPU · 20 Dec 2026. The solver uses [revision e6e886d](https://github.com/jkrescue/WarpFSI/tree/e6e886d5142339bbec63f021f59ee895b27ff954) with the paired timing harness in this checkout. Seconds per complete integration, median [Q1, Q3]. [All 36 measurements](ibm/replay.json). The JSON keys `eager_seconds` and `seconds` hold direct and replay times respectively. Use an idle GPU for release comparisons.
+
+| Grid | Tangential L2 | Radial RMS / U | Direct (s) | Replay (s) | Speedup |
+|---|---:|---:|---:|---:|---:|
+| 192² | 2.905% | 0.1132% | 0.4401 [0.4400, 0.4401] | 0.3718 [0.3718, 0.3719] | 1.18× |
+| 384² | 1.315% | 0.0453% | 1.3329 [1.3326, 1.3331] | 1.1758 [1.1757, 1.1762] | 1.13× |
+| 768² | 0.616% | 0.0186% | 10.0776 [10.0677, 10.0789] | 9.6237 [9.5811, 9.6465] | 1.05× |
+
+## External baselines
+
+The 19 Dec 2026 study compared three ways of enforcing the same rotating wall. All used Re = 40, the same in-plane geometry and physical endpoint, and four IBM corrections. Each grid covered all six solver orders. Each process ran once before the synchronized warm measurement. These are end-to-end stepping costs for the listed configurations on a shared GB10, including any in-loop diagnostics.
+
+| Implementation | Discretization | Floating-point format |
+|---|---|---|
+| [Warp-IBM 037f4de](https://github.com/jkrescue/WarpFSI/tree/037f4de94c4934d30fcdd19791b985a50dd169c0) | 2D staggered projection, cubic transfer, per-step host diagnostics | FP64 |
+| [VIVSIM fb84b12](https://github.com/haimingz/vivsim/tree/fb84b12f02e18f3b9dfdf738d6a1a318d81539f9) | JAX, 2D D2Q9 lattice Boltzmann, KBC | FP64 state |
+| [XLB f81f882](https://github.com/Autodesk/XLB/tree/f81f882dfc3395552308b56508ba8f28e8cd4ab3) | Warp, D3Q27 lattice Boltzmann, 8 physical planes and 4 halo planes on each side | FP32 |
+
+The XLB default IBM settings produced invalid populations at the step-200 check on the smallest grid. All XLB rows use relaxation 0.25 and tolerance 0 with the requested wall speed unchanged. Wall error remained near 25%. Differences in dimension, numerical method, precision and diagnostic overhead preclude an equal-work ranking or an isolated FP32 versus FP64 conclusion.
+
+| Solver | In-plane grid | Median (s) | Tangential L2 | Wall RMS / U | Torque bias |
+|---|---:|---:|---:|---:|---:|
+| Warp-IBM | 192² | 0.6343 | 2.905% | 2.148% | +0.702% |
+| Warp-IBM | 384² | 1.7055 | 1.315% | 1.098% | +0.360% |
+| Warp-IBM | 768² | 11.8915 | 0.616% | 0.554% | +0.195% |
+| VIVSIM | 192² | 0.1809 | 14.180% | 1.538% | +3.572% |
+| VIVSIM | 384² | 1.1442 | 6.917% | 0.782% | +1.766% |
+| VIVSIM | 768² | 14.4181 | 3.302% | 0.398% | +0.878% |
+| XLB | 192² | 4.6480 | 14.260% | 24.975% | -15.972% |
+| XLB | 384² | 28.7819 | 14.370% | 24.950% | -20.937% |
+| XLB | 768² | 200.8860 | 19.661% | 24.950% | -23.151% |
+
+Wall RMS combines tangential and normal residuals from 4,096 independent bilinear probes per circle and takes the worse circle. Torque bias is the signed relative difference between a control-volume angular momentum estimate and the radial reference torque. These metrics belong to the archived study. The public annulus command above runs Warp only.
+
+[Summary CSV](ibm/comparison.csv) uses fractions for errors and seconds for times. To redraw the [comparison](ibm/comparison.png), install Matplotlib and run `python warp/examples/benchmarks/ibm/plot.py` from the checkout. The third-party adapters and raw fields are outside this repository. The plot reproduces the summary, not a new three-solver run.
+
+## Gradient check
+
+At the original support parameters, compare the gradient of mean (y/D)² over 20 convective units against independent centered differences. The coordinates are log stiffness and log damping. Each perturbation starts from the same initial condition. The diagnostic below uses eight forward solves and one checkpointed reverse-mode evaluation. It checks a discrete derivative, not physical accuracy.
+
+| Parameter | Warp Tape | Difference quotient at h = 0.001 | Relative difference at h = 0.002 | At h = 0.001 |
+|---|---:|---:|---:|---:|
+| Log stiffness | −2.998758e−5 | −2.998733e−5 | 3.30e−5 | 8.29e−6 |
+| Log damping | −2.042949e−6 | −2.042949e−6 | 3.83e−7 | 9.60e−8 |
+
+```python
+import numpy as np
+import warp as wp
+import warp.ibm
+from warp.examples.ibm.example_support import N, simulate
+
+with wp.ScopedDevice("cuda:0"):
+    plan = wp.ibm.PressureProjector(N, inlet=True, backend="fft")
+    objective, gradient = simulate(plan, 20, interval=32)
+    for h in (0.002, 0.001):
+        fd = []
+        for direction in np.eye(2):
+            lo, hi = [simulate(plan, 20, sign * h * direction)[0] for sign in (-1, 1)]
+            fd.append((hi - lo) / (2 * h))
+        print(h, gradient, fd, np.abs((gradient - fd) / fd))
+        np.testing.assert_allclose(gradient, fd, rtol=1e-4, atol=0)
+```
 
 ## Spring-mounted cylinder
 
