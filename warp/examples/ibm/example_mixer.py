@@ -28,7 +28,6 @@ class PeriodicFlow:
         self.grid = wp.ibm.make_grid_2d()
         self.u = wp.array(initial, dtype=wp.float64)
         self.tmp = wp.empty_like(self.u)
-        self.delta = wp.empty_like(self.u)
         self.rhs = wp.empty((n, n), dtype=wp.float64)
         self.phi = wp.empty_like(self.rhs)
         self.points = wp.empty((count, 2), dtype=wp.float64)
@@ -72,18 +71,19 @@ class PeriodicFlow:
         self.project()
         if not shape[0]:
             return
-        inputs = [self.u, self.points, self.grid]
+        # The forward-only path can accumulate into the projected field.
+        # Alternate scratch and output without changing captured buffer addresses.
+        src, dst = self.u, self.tmp
         for _ in range(self.corrections):
-            wp.launch(wp.ibm.gather_mac2d_cubic, shape, inputs, [self.sample])
+            wp.launch(wp.ibm.gather_mac2d_cubic, shape, [src, self.points, self.grid], [self.sample])
             wp.launch(wp.ibm.compute_direct_forcing, shape, [self.sample, self.target, self.gain], [self.impulse])
             if total is not None:
                 total += self.impulse.numpy()
-            self.delta.zero_()
-            wp.launch(
-                wp.ibm.scatter_add_mac2d_cubic, shape, [self.points, self.impulse, self.grid], [self.delta, self.valid]
-            )
-            wp.launch(wp.ibm.add_velocity_increment, self.u.shape, [self.u, self.delta], [self.tmp])
-            self.project()
+            wp.launch(wp.ibm.scatter_add_mac2d_cubic, shape, [self.points, self.impulse, self.grid], [src, self.valid])
+            self.plan(src, dst, rhs=self.rhs, phi=self.phi)
+            src, dst = dst, src
+        if src is not self.u:
+            wp.copy(self.u, src)
 
 
 def blades(inner, outer, angle):
