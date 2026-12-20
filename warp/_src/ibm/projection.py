@@ -13,6 +13,20 @@ from warp._src.context import DeviceLike
 from warp._src.ibm import flow
 
 
+@contextmanager
+def _array_scope(device, xp):
+    """Keep FFT operations on the caller's Warp device and stream."""
+    with wp.ScopedDevice(device):
+        if xp is np:
+            yield
+            return
+        with xp.cuda.Device(device.ordinal):
+            stream = wp.get_stream()
+            wrap = getattr(xp.cuda.Stream, "from_external", None)
+            with wrap(stream) if wrap is not None else xp.cuda.ExternalStream(stream.cuda_stream):
+                yield
+
+
 @wp.kernel
 def _extend_inlet(src: wp.array2d[wp.float64], dst: wp.array2d[wp.float64]):
     # Even reflection at the inlet and odd reflection at the outlet.
@@ -129,17 +143,8 @@ class PressureProjector:
             if self.device.is_cuda:
                 self._fft = _FFTWorkspace(self)
 
-    @contextmanager
     def scope(self):
-        with wp.ScopedDevice(self.device):
-            if self.xp is np:
-                yield
-            else:
-                with (
-                    self.xp.cuda.Device(self.device.ordinal),
-                    self.xp.cuda.ExternalStream(wp.get_stream().cuda_stream),
-                ):
-                    yield
+        return _array_scope(self.device, self.xp)
 
     def view(self, a):
         return a.numpy() if self.xp is np else self.xp.from_dlpack(a)

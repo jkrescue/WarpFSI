@@ -3,6 +3,7 @@
 
 import importlib.util
 import unittest
+from contextlib import nullcontext
 
 import numpy as np
 
@@ -179,6 +180,13 @@ def test_ellipse_sensitivities(test, device):
         fd = (run(x + d) - run(x - d)) / (2 * d[i])
         test.assertGreater(abs(fd), 1.0e-5)
         np.testing.assert_allclose(g[i], fd, rtol=1.0e-6, atol=1.0e-9)
+
+    # Perturb geometry, material and flow together. A correct first derivative
+    # leaves a quadratic remainder as the directional step is halved.
+    direction = x * np.array([0.3, -0.4, -0.2, 0.7, 0.18, 0.6, -0.3])
+    steps = 1e-3 * 0.5 ** np.arange(5)
+    residual = np.abs([run(x + h * direction) - value - h * (g @ direction) for h in steps])
+    np.testing.assert_allclose(np.log2(residual[:-1] / residual[1:]), 2.0, atol=0.2, rtol=0)
 
 
 def test_circle_equivalence(test, device):
@@ -620,6 +628,56 @@ def wave_error(n):
     return np.sqrt(np.mean((field - exact[:, None, None]) ** 2) / np.mean(exact**2))
 
 
+def test_moving_boundary_balance(test, device, basis):
+    """A free circular screen straddles the periodic seam in a closed momentum budget."""
+    with wp.ScopedDevice(device):
+        n = 32
+        plan = wp.ibm.PressureProjector(n)
+        theta = 2 * np.pi * np.arange(25) / 25
+        points = np.array([15.23, 31.16]) + 4 * np.column_stack((np.cos(theta), np.sin(theta)))
+        velocity = np.array([0.035, 0.012])
+        mass = 56.0
+        material = wp.array([mass, 0.0, 0.0], dtype=wp.float64)
+        nu = wp.array([0.05], dtype=wp.float64)
+
+        def integrate(steps, shift=0.0, *, differentiate=False):
+            dt = 4.0 / steps
+            # Fixed resistance per unit time, one explicit impulse per step.
+            gain = wp.array([0.35 * dt], dtype=wp.float64)
+            markers = wp.array(points + np.array([shift, 0.0]), dtype=wp.float64, requires_grad=differentiate)
+            force = wp.zeros((steps, 2), dtype=wp.float64)
+            q = wp.array(np.column_stack((np.zeros(2), velocity)), dtype=wp.vec2d)
+            u = wp.zeros((2, n, n), dtype=wp.float64)
+            tape = wp.Tape() if differentiate else None
+            with tape if differentiate else nullcontext():
+                for i in range(steps):
+                    u, q = wp.ibm.advance_coupled(
+                        plan, u, q, markers, force, i, material, nu, gain, dt, iters=1, basis=basis, tape=tape
+                    )
+            field = u.numpy().copy()
+            state = q.numpy().copy()
+            reaction = mass * (state[:, 1] - velocity)
+            test.assertGreater(np.linalg.norm(reaction), 0.1)
+            np.testing.assert_allclose(field.sum(axis=(1, 2)) + reaction, 0.0, atol=1e-12)
+            divergence = sum(np.roll(v, -1, axis) - v for axis, v in enumerate(field))
+            np.testing.assert_allclose(divergence, 0.0, atol=1e-12)
+            derivative = None
+            if differentiate:
+                seed = wp.array([[1.0, 0.0], [0.0, 0.0]], dtype=wp.vec2d)
+                tape.backward(grads={q: seed})
+                derivative = markers.grad.numpy()[:, 0].sum()
+            return field, state[0, 0], derivative
+
+        coarse, _, derivative = integrate(8, differentiate=True)
+        h = 1e-5
+        fd = (integrate(8, h)[1] - integrate(8, -h)[1]) / (2 * h)
+        test.assertGreater(abs(fd), 1e-6)
+        np.testing.assert_allclose(derivative, fd, rtol=2e-6, atol=1e-11)
+        medium = integrate(16)[0]
+        fine = integrate(32)[0]
+        test.assertLess(np.linalg.norm(medium - fine), 0.6 * np.linalg.norm(coarse - medium))
+
+
 def test_analytic_flows(test, device):
     """Test actual error against analytical velocities, separately from solver residuals."""
     if device.is_cuda and importlib.util.find_spec("cupy") is None:
@@ -847,6 +905,10 @@ for inlet in (False, True):
     )
 add_function_test(TestIBM, "test_periodic_flow", test_periodic_flow, devices=devices)
 add_function_test(TestIBM, "test_cylinder_wake", test_cylinder_wake, devices=devices)
+for basis in ("linear", "catmull_rom", "peskin4"):
+    add_function_test(
+        TestIBM, f"test_moving_boundary_balance_{basis}", test_moving_boundary_balance, devices=devices, basis=basis
+    )
 add_function_test(TestIBM, "test_disk_control", test_disk_control, devices=devices)
 add_function_test(TestIBM, "test_correction_gains", test_correction_gains, devices=devices)
 add_function_test(TestIBM, "test_increment_projection", test_increment_projection, devices=devices)

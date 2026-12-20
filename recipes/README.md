@@ -42,6 +42,12 @@ python -m recipes.render_gallery 14 --support runs/support
 
 ## 算例与验收
 
+在仓库根目录激活已安装 GPU 和 Notebook 依赖的环境后，可按顺序执行全部默认单元。每份 Notebook 使用独立内核。遇到异常时命令停止，结果不会写回原文件。14 的长时间验证需单独启用 `run_long`。
+
+```bash
+python -m jupyter nbconvert --execute --to notebook --stdout --ExecutePreprocessor.timeout=-1 recipes/*.ipynb >/dev/null
+```
+
 研究非定常流场可从 09 或 10 开始。09 考察初始涡对与静止屏障的相互作用，10 考察受限空间内运动叶片与固定挡板的相互作用。这两例使用双向周期网格和给定壁面速度，只做正向计算。研究双向流固耦合可从 04 开始，可微优化和反演见 06 至 08。
 
 | 算例 | 要回答的问题 | 核验方法 |
@@ -85,6 +91,8 @@ python -m recipes.render_gallery 14 --support runs/support
 三维示例采用中心动量通量和显式 Euler 时间步。格子单位下，常速周期输运的线性稳定条件为 |U|² ≤ 2ν 且 6ν ≤ 1。变速流和壁面附近仍需检查局部速度和时间步。此格式不适合无黏输运。
 
 与 [4636cde](https://github.com/jkrescue/WarpFSI/commit/4636cde) 的迎风格式相比，64³ 剪切波误差从 7.18% 降至 0.31%。同网格的倾斜圆环每步修正三次，第 128 步法向穿透速度 RMS/U 从 0.860% 增至 0.878%，第 1024 步从 0.496% 增至 0.545%。降低输运耗散未能同步改善壁面约束。
+
+`python -m unittest warp.tests.test_ibm -k moving_boundary_balance` 在周期域内检查自由运动圆形透水边界。保持阻力系数和积分时长不变，分别用 8、16、32 步推进，检查速度场相邻加密差异是否缩小、离散散度与流固总动量误差是否接近零，并用中心差分核对末端位移对边界初始横坐标的导数。该测试不验证无滑移刚体的阻力系数。
 
 在仓库根目录安装 GPU 算例依赖后，可复算全部网格。单元测试只选较小网格。
 

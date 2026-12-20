@@ -3,12 +3,11 @@
 
 """Shared periodic MAC discretization for the 3D immersed boundary examples."""
 
-from contextlib import contextmanager
-
 import numpy as np
 
 import warp as wp
 import warp.ibm
+from warp._src.ibm.projection import _array_scope
 
 Field = wp.array3d[wp.vec3d]
 real = wp.float64
@@ -61,9 +60,12 @@ class PeriodicFlow:
         self.shape = (n,) * 3
         if self.device.is_cuda:
             import cupy as xp  # noqa: PLC0415
+            from cupyx.scipy import fft  # noqa: PLC0415
         else:
             xp = np
+            fft = np.fft
         self.xp = xp
+        self.fft = fft
         with self.scope():
             angle = 2j * np.pi * xp.fft.fftfreq(n)
             delta = xp.exp(angle) - 1
@@ -72,14 +74,8 @@ class PeriodicFlow:
             norm[0, 0, 0] = 1.0
             self.inverse = 1.0 / norm
 
-    @contextmanager
     def scope(self):
-        with wp.ScopedDevice(self.device):
-            if self.device.is_cuda:
-                with self.xp.cuda.Device(self.device.ordinal), self.xp.cuda.ExternalStream(wp.get_stream().cuda_stream):
-                    yield
-            else:
-                yield
+        return _array_scope(self.device, self.xp)
 
     def project(self, u, tape=None):
         if tape is not wp._src.context.runtime.tape or (tape is not None and not u.requires_grad):
@@ -92,13 +88,13 @@ class PeriodicFlow:
             with self.scope():
                 xp = self.xp
                 view = xp.from_dlpack if self.device.is_cuda else lambda a: a.numpy()
-                spectrum = xp.fft.rfftn(view(src), axes=(0, 1, 2))
+                spectrum = self.fft.rfftn(view(src), axes=(0, 1, 2))
                 # D is the forward face difference. Remove D* (D D*)^-1 D u.
                 div = sum(d * spectrum[..., c] for c, d in enumerate(self.symbol))
                 phi = self.inverse * div
                 for c, d in enumerate(self.symbol):
                     spectrum[..., c] -= d.conj() * phi
-                result = xp.fft.irfftn(spectrum, s=self.shape, axes=(0, 1, 2))
+                result = self.fft.irfftn(spectrum, s=self.shape, axes=(0, 1, 2))
                 if add:
                     view(dst)[:] += result
                 else:

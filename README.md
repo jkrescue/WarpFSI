@@ -43,6 +43,20 @@ python -m unittest warp.tests.test_ibm
 - **Linux x86-64** · Build on the target machine using the same commands. Hardware validation is pending.
 - **CPU only** · Skip CuPy, replace the build command with `uv run build_lib.py --no-cuda` and use `--device cpu` for the simulation scripts.
 
+<details>
+<summary>Build and verify a wheel for another user</summary>
+
+After compiling the native libraries, build a wheel on the target architecture and run the IBM tests in isolated mode. The example uses CUDA 13. Keep the wheel with the source revision used to build it.
+
+```bash
+uv build --wheel
+uv venv --python 3.12 .wheel-test
+uv pip install --python .wheel-test/bin/python dist/warp_lang-*.whl cupy-cuda13x
+.wheel-test/bin/python -I -m unittest warp.tests.test_ibm
+```
+
+</details>
+
 ## Quickstart
 
 **How much momentum does a stationary marker remove?** Start with unit velocity in both directions on an 8 × 8 staggered grid. The marker lies between faces. Each component of its impulse is `gain * (wall - sampled)`. The code below computes one correction and differentiates its sum with respect to the gain.
@@ -141,7 +155,7 @@ The 96-step GB10 run gives approximately `3.2633 -> 2.1313`. The input acts on t
 
 ## GPU recipes
 
-After the [CUDA build](#build), launch JupyterLab from the checkout. Open any notebook in [`recipes/`](recipes/) with the current Python kernel and run all cells. Each starts independently on `cuda:0`. Allow several minutes for the wake studies and at least 600 MiB of temporary space for the foil comparison. The extended grid study in 02 adds seven long runs.
+After the [CUDA build](#build), launch JupyterLab from the checkout. Open any notebook in [`recipes/`](recipes/) with the current Python kernel and run all cells. Each starts independently on `cuda:0`. Reserve at least 600 MiB of temporary space for the foil comparison. On a shared GB10, Notebook 02 took about 11 minutes including its grid study and Notebook 14 took about 18 minutes with its optional long validation disabled. [Run the full set](recipes/README.md#算例与验收).
 
 ```bash
 uv pip install jupyterlab ipykernel matplotlib
