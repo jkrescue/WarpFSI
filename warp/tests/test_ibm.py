@@ -374,9 +374,16 @@ def test_cylinder_wake(test, device):
     if wp.get_device(device).is_cuda and importlib.util.find_spec("cupy") is None:
         test.skipTest("CuPy required for the CUDA FFT")
     for ur, domain, cubic in ((None, 16, False), (None, 24, True), (6.0, 16, False), (6.0, 24, True)):
+        samples = []
+
+        def capture(row, field, samples=samples):
+            samples.append((row, field.numpy().copy()))
+
         history, velocity, markers, pressure = example_cylinder.simulate(
-            device, diameter=8, duration=0.2, reduced_velocity=ur, domain=domain, cubic=cubic
+            device, diameter=8, duration=0.2, reduced_velocity=ur, domain=domain, cubic=cubic, on_sample=capture
         )
+        np.testing.assert_array_equal(np.array([row for row, _ in samples]).T, history)
+        np.testing.assert_array_equal(samples[-1][1], velocity)
         test.assertEqual(history.shape, (6, 4))
         np.testing.assert_allclose(history[0], np.arange(1, 5) * 0.05)
         np.testing.assert_allclose(np.linalg.norm(markers - [2 * domain, 4 * domain], axis=1), 4)

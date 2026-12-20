@@ -67,8 +67,12 @@ def simulate(
     cubic=False,
     corrections=4,
     relaxation=None,
+    on_sample=None,
 ):
     """Compute a fixed or transversely supported cylinder wake.
+
+    Optional on_sample(row, u) receives each diagnostic row and a borrowed MAC array.
+    Copy any required data before the callback returns.
 
     Return history rows (tU/D, drag coefficient, lift coefficient, y/D,
     probe v/U, RMS slip/U), final MAC velocities, reference markers and
@@ -198,6 +202,8 @@ def simulate(
                 history.append(
                     ((step + 1) * dt * SPEED / diameter, drag / scale, lift / scale, y / diameter, probe / SPEED, slip)
                 )
+                if on_sample is not None:
+                    on_sample(history[-1], u)
         field = u.numpy().copy()
         left, right = n // 4 - diameter, n // 4 + diameter
         if reduced_velocity is None:

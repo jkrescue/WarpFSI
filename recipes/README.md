@@ -6,6 +6,40 @@
 
 02 至 05、09 至 14 使用 CuPy FFT。02、04、05 需要多组长时间仿真。02 最后一节额外运行七组工况，可单独预留时间。双翼对照同时保留两组临时快照，建议至少预留 600 MiB。单独下载 Notebook 时请保留同级的 `assets/` 目录。
 
+## 动态案例
+
+点击预览进入对应 Notebook。[算例与验收](#算例与验收)列出了每项计算要回答的问题。静态原理图保留在各自的 Notebook 中。
+
+| 流场与边界 | 运动与优化 |
+|:---:|:---:|
+| [<img src="assets/animations/01.gif" width="430" alt="标记点与网格传递">](01_marker_transfer_and_gain_gradient.ipynb)<br>[01 · 标记点与网格传递](01_marker_transfer_and_gain_gradient.ipynb) | [<img src="assets/animations/06.gif" width="430" alt="等面积截面优化">](06_ellipse_vibration_shape_optimization.ipynb)<br>[06 · 等面积截面优化](06_ellipse_vibration_shape_optimization.ipynb) |
+| [<img src="assets/animations/02.gif" width="430" alt="圆柱尾流与升力">](02_cylinder_drag_and_vortex_shedding.ipynb)<br>[02 · 圆柱尾流与升力](02_cylinder_drag_and_vortex_shedding.ipynb) | [<img src="assets/animations/04.gif" width="430" alt="圆柱振动与尾流">](04_cylinder_vibration_and_wake_frequency.ipynb)<br>[04 · 圆柱振动与尾流](04_cylinder_vibration_and_wake_frequency.ipynb) |
+| [<img src="assets/animations/03.gif" width="430" alt="翼型俯仰与升沉">](03_naca0018_pitch_heave_and_loads.ipynb)<br>[03 · 翼型俯仰与升沉](03_naca0018_pitch_heave_and_loads.ipynb) | [<img src="assets/animations/07.gif" width="430" alt="圆盘减振控制">](07_disk_force_and_torque_control.ipynb)<br>[07 · 圆盘减振控制](07_disk_force_and_torque_control.ipynb) |
+| [<img src="assets/tandem.gif" width="430" alt="双翼尾迹干涉">](05_tandem_foil_phase_and_wake_interference.ipynb)<br>[05 · 双翼尾迹干涉](05_tandem_foil_phase_and_wake_interference.ipynb) | [<img src="assets/animations/08.gif" width="430" alt="参数反演收敛">](08_identify_stiffness_viscosity_and_inflow.ipynb)<br>[08 · 参数反演收敛](08_identify_stiffness_viscosity_and_inflow.ipynb) |
+| [<img src="assets/animations/09.gif" width="430" alt="实心与开缝屏障">](09_vortex_impact_on_slotted_screen.ipynb)<br>[09 · 实心与开缝屏障](09_vortex_impact_on_slotted_screen.ipynb) | [<img src="assets/animations/10.gif" width="430" alt="光壁与带挡板搅拌槽">](10_baffled_tank_rotor_work_and_swirl.ipynb)<br>[10 · 光壁与带挡板搅拌槽](10_baffled_tank_rotor_work_and_swirl.ipynb) |
+| [<img src="assets/animations/11.gif" width="430" alt="圆环截面与修正次数">](11_tilted_torus_surface_leakage.ipynb)<br>[11 · 圆环截面与修正次数](11_tilted_torus_surface_leakage.ipynb) | [<img src="assets/animations/12.gif" width="430" alt="球体正转与反转">](12_spinning_sphere_speed_inference.ipynb)<br>[12 · 球体正转与反转](12_spinning_sphere_speed_inference.ipynb) |
+| [<img src="assets/animations/13.gif" width="430" alt="转子自由降速">](13_free_rotor_inertia_design.ipynb)<br>[13 · 转子自由降速](13_free_rotor_inertia_design.ipynb) | [<img src="assets/animations/14.gif" width="430" alt="弹性支撑设计复核">](14_cylinder_support_design_and_validation.ipynb)<br>[14 · 弹性支撑设计复核](14_cylinder_support_design_and_validation.ipynb) |
+
+## 复现动画
+
+在仓库根目录完成 [CUDA 安装](../README.md#build)后运行。每个编号单独生成，输出会覆盖同名预览。05 复用原有双翼渲染器和首页头图。14 读取三组长时轨迹，已有结果可跳过求解。
+
+```bash
+uv pip install matplotlib pillow
+python -m recipes.render_gallery 9 10
+# Other previews, including the eight-cycle tandem simulation
+python -m recipes.render_gallery 1 2 3 4 5 6 7 8 11 12 13
+# Generate these trajectories once in a fresh directory
+python -m warp.examples.ibm.example_support --validate runs/support
+python -m recipes.render_gallery 14 --support runs/support
+```
+
+- 01 是标记位置扫描。06 和 08 按实际优化迭代播放。其余动画按求解时间抽样。循环播放会返回起点，播放速度不代表实际求解速度。
+- 02 和 04 选取最后 12 个对流时间，黄点分别标记升力系数和横向位移。03 和 05 分别展示第四和第八周期。09 至 12 左右同步，色标固定。11 和 12 展示三维计算的中平面切片。
+- 14 对比最后 60 个对流时间内的位移。减振最强的方案未通过周期检查，详见[验收结果](../warp/examples/benchmarks/IBM.md#spring-mounted-cylinder)。
+
+[渲染脚本](render_gallery.py)使用模拟状态、诊断时序和优化历史。无需额外下载流场文件。
+
 ## 算例与验收
 
 研究非定常流场可从 09 或 10 开始。09 考察初始涡对与静止屏障的相互作用，10 考察受限空间内运动叶片与固定挡板的相互作用。这两例使用双向周期网格和给定壁面速度，只做正向计算。研究双向流固耦合可从 04 开始，可微优化和反演见 06 至 08。

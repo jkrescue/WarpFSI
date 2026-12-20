@@ -5,7 +5,7 @@
 [![Jupyter](https://img.shields.io/badge/Jupyter-14%20recipes-cc5116?style=flat-square&logo=jupyter&logoColor=white)](#gpu-recipes)
 [![License](https://img.shields.io/badge/License-Apache%202.0-3768a6?style=flat-square)](LICENSE.md)
 
-[Installation](#build) · [Quickstart](#quickstart) · [Benchmarks](#benchmarks) · [Fluid–structure interaction](#fluid-structure-interaction) · [Notebooks](#gpu-recipes) · [Examples](#running-examples) · [API](#api-guide) · [中文研究说明](recipes/README.md)
+[Installation](#build) · [Quickstart](#quickstart) · [Benchmarks](#benchmarks) · [Fluid–structure interaction](#fluid-structure-interaction) · [Gallery](#simulation-gallery) · [Notebooks](#gpu-recipes) · [Examples](#running-examples) · [API](#api-guide) · [中文研究说明](recipes/README.md)
 
 [![Two immersed hydrofoils with prescribed heave and pitch. Dots mark the moving boundaries. Colors show signed vorticity.](recipes/assets/tandem.gif)](recipes/05_tandem_foil_phase_and_wake_interference.ipynb)
 
@@ -144,22 +144,17 @@ uv pip install jupyterlab ipykernel matplotlib
 python -m jupyterlab
 ```
 
-| Notebook | IBM calculation | Check |
-|---|---|---|
-| [<img src="recipes/assets/transfer.png" width="265" alt="Marker transfer">](recipes/01_marker_transfer_and_gain_gradient.ipynb)<br>[01 · Marker transfer and gain gradients](recipes/01_marker_transfer_and_gain_gradient.ipynb) | Move a marker across staggered faces | Check work conservation, interpolation error and the gain derivative |
-| [<img src="recipes/assets/cylinder.png" width="265" alt="Cylinder wake">](recipes/02_cylinder_drag_and_vortex_shedding.ipynb)<br>[02 · Cylinder drag and vortex shedding](recipes/02_cylinder_drag_and_vortex_shedding.ipynb) | Compute drag, lift and shedding at Re = 100 | Compare with published values and vary grid and time step |
-| [<img src="recipes/assets/airfoil.png" width="265" alt="Oscillating airfoil">](recipes/03_naca0018_pitch_heave_and_loads.ipynb)<br>[03 · Pitch, heave and foil loads](recipes/03_naca0018_pitch_heave_and_loads.ipynb) | Prescribe heave and pitch of a NACA 0018 section | Check wall velocity, resolve slip and inspect phase-dependent reaction |
-| [<img src="recipes/assets/viv.png" width="265" alt="Vortex-induced vibration">](recipes/04_cylinder_vibration_and_wake_frequency.ipynb)<br>[04 · Vibration and wake synchronization](recipes/04_cylinder_vibration_and_wake_frequency.ipynb) | Release a spring-mounted cylinder at three reduced velocities | Compare displacement and wake frequency with dry support frequency |
-| [<img src="recipes/assets/foils.png" width="265" alt="Tandem hydrofoils">](recipes/05_tandem_foil_phase_and_wake_interference.ipynb)<br>[05 · Tandem foil wake interference](recipes/05_tandem_foil_phase_and_wake_interference.ipynb) | Simulate two moving walls in a common wake | Compare phase-aligned reactions for 0° and 90° lag |
-| [<img src="recipes/assets/ellipse.png" width="265" alt="Shape optimization">](recipes/06_ellipse_vibration_shape_optimization.ipynb)<br>[06 · Shape optimization for vibration reduction](recipes/06_ellipse_vibration_shape_optimization.ipynb) | Reduce squared motion at fixed area | Verify the constrained derivative and vary marker density |
-| [<img src="recipes/assets/disk.png" width="265" alt="Active vibration control">](recipes/07_disk_force_and_torque_control.ipynb)<br>[07 · Disk force and torque control](recipes/07_disk_force_and_torque_control.ipynb) | Control translation and spin through force and torque | Measure normal and tangential slip and replay at half the time step |
-| [<img src="recipes/assets/inverse.png" width="265" alt="Parameter recovery">](recipes/08_identify_stiffness_viscosity_and_inflow.ipynb)<br>[08 · Joint parameter identification](recipes/08_identify_stiffness_viscosity_and_inflow.ipynb) | Fit two displacements and 160 downstream velocity components | Check sensitivity to noise, including a 46.80% viscosity error in one trial |
-| [<img src="recipes/assets/screen.png" width="265" alt="Vortex impact">](recipes/09_vortex_impact_on_slotted_screen.ipynb)<br>[09 · Vortex impact on a slotted screen](recipes/09_vortex_impact_on_slotted_screen.ipynb) | Compare a free dipole, a solid barrier and an opening | Balance screen impulse against fluid momentum and track downstream enstrophy |
-| [<img src="recipes/assets/mixer.png" width="265" alt="Stirred tank">](recipes/10_baffled_tank_rotor_work_and_swirl.ipynb)<br>[10 · Rotor work and tank swirl](recipes/10_baffled_tank_rotor_work_and_swirl.ipynb) | Start a paddle inside smooth and baffled vessels | Check torque against wall power and compare annular rotation |
-| [<img src="recipes/assets/torus.png" width="265" alt="Tilted ring and axial velocity section">](recipes/11_tilted_torus_surface_leakage.ipynb)<br>[11 · Tilted torus and surface leakage](recipes/11_tilted_torus_surface_leakage.ipynb) | Resolve a 3D viscous startup with an implicit wall | Check normal slip at 6,144 points and compare three grids |
-| [<img src="recipes/assets/spin.png" width="265" alt="Spinning sphere and exterior sensors">](recipes/12_spinning_sphere_speed_inference.ipynb)<br>[12 · Spinning sphere speed inference](recipes/12_spinning_sphere_speed_inference.ipynb) | Infer equatorial speed from exterior swirl | Verify the full derivative and perturb the observation |
-| [<img src="recipes/assets/coast.png" width="265" alt="Opposite angular impulses and speed decay">](recipes/13_free_rotor_inertia_design.ipynb)<br>[13 · Free rotor inertia design](recipes/13_free_rotor_inertia_design.ipynb) | Let fluid torque slow a sphere on a fixed shaft | Audit impulse and energy, verify inertia sensitivity and transfer a design to 96³ |
-| [<img src="recipes/assets/support_response.png" width="265" alt="Late cylinder displacement">](recipes/14_cylinder_support_design_and_validation.ipynb)<br>[14 · Spring and damper design](recipes/14_cylinder_support_design_and_validation.ipynb) | Differentiate a two-way cylinder response | Check feasible derivatives and compare two late windows |
+### Simulation gallery
+
+Choose a preview to open the notebook. Paired fields use the same color scale and time step. The response curves show simulated histories. The support design preview includes the candidate that failed the period check.
+
+| Flow and boundaries | Motion and design |
+|:---:|:---:|
+| [<img src="recipes/assets/animations/03.gif" width="430" alt="Pitch and heave">](recipes/03_naca0018_pitch_heave_and_loads.ipynb)<br>[03 · Pitch and heave](recipes/03_naca0018_pitch_heave_and_loads.ipynb) | [<img src="recipes/assets/animations/04.gif" width="430" alt="Flow-induced vibration">](recipes/04_cylinder_vibration_and_wake_frequency.ipynb)<br>[04 · Flow-induced vibration](recipes/04_cylinder_vibration_and_wake_frequency.ipynb) |
+| [<img src="recipes/assets/animations/09.gif" width="430" alt="Vortex impact">](recipes/09_vortex_impact_on_slotted_screen.ipynb)<br>[09 · Vortex impact](recipes/09_vortex_impact_on_slotted_screen.ipynb) | [<img src="recipes/assets/animations/10.gif" width="430" alt="Paddle mixer">](recipes/10_baffled_tank_rotor_work_and_swirl.ipynb)<br>[10 · Paddle mixer](recipes/10_baffled_tank_rotor_work_and_swirl.ipynb) |
+| [<img src="recipes/assets/animations/11.gif" width="430" alt="Tilted torus">](recipes/11_tilted_torus_surface_leakage.ipynb)<br>[11 · Tilted torus](recipes/11_tilted_torus_surface_leakage.ipynb) | [<img src="recipes/assets/animations/14.gif" width="430" alt="Support design">](recipes/14_cylinder_support_design_and_validation.ipynb)<br>[14 · Support design](recipes/14_cylinder_support_design_and_validation.ipynb) |
+
+[All 14 animated recipes](recipes/README.md#动态案例) · [Render the previews](recipes/README.md#复现动画) · [Benchmark protocol](warp/examples/benchmarks/IBM.md)
 
 ## Running examples
 
