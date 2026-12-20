@@ -91,86 +91,17 @@ Keep the full stencil inside x. The y direction wraps periodically. Supply quadr
 
 ## Benchmarks
 
-[Methods and results](warp/examples/benchmarks/IBM.md) · [Raw timings](warp/examples/benchmarks/ibm/replay.json) · [Comparison data](warp/examples/benchmarks/ibm/comparison.csv) · [Gradient check](warp/examples/benchmarks/IBM.md#gradient-check)
+**Rotating annulus · Re = 40 · NVIDIA GB10.** VIVSIM was fastest at 192² and 384². At **768²**, Warp-IBM finished in **11.89 s** versus 14.42 s for VIVSIM, with lower tangential velocity error but higher wall velocity error.
 
-### External solver comparison
-
-**GB10 · 3 flow cases + 1 operator test.** Only the rotating annulus has three-way timings. All results are archived measurements from earlier revisions.
-
-**B01b · Rotating annulus startup.** A moving inner wall drives fluid initially at rest. The stationary outer wall tests leakage and slip. The table compares time to the same physical endpoint and accuracy against an independent radial solution.
-
-| Test condition | Configuration |
-|---|---|
-| Hardware | NVIDIA GB10, shared GPU · driver 580.126.09 · 19 Dec 2026 |
-| Physics | Re = 40 · radius ratio 0.5 · νt/H² = 0.025 · 4 IBM corrections per step |
-| Scale | Gap H = 32 / 64 / 128 cells · in-plane grid = 6H × 6H · 800 / 1,600 / 3,200 steps |
-| Timing | 1 warmup per process · 6 synchronized runs per solver and grid · all solver orders · in-loop diagnostics included |
-| Baselines | **VIVSIM** (JAX, D2Q9, FP64 state) sets 1× at each grid. **Autodesk XLB** uses native Warp IBM (D3Q27, FP32). |
-| Tested implementation | Warp-IBM 037f4de · 2D staggered projection · cubic transfer · FP64 |
-
-**↓ Lower is better · ↑ Higher is better.** Relative rate = VIVSIM median time / solver median time at the same in-plane grid. A value of 0.50× means twice the elapsed time. Error columns are percentages. Torque uses absolute bias.
-
-![Rotating annulus on GB10. Median time with interquartile range and three error metrics by in-plane grid. Lower is better in all panels.](warp/examples/benchmarks/ibm/comparison.png)
-
-| Grid | Solver | Median [Q1, Q3] s ↓ | Relative rate ↑ | Tangential L2 ↓ | Wall RMS/U ↓ | Abs. torque bias ↓ |
-|---|---|---:|---:|---:|---:|---:|
-| 192² | Warp-IBM | 0.6343 [0.6319, 0.6348] | 0.285× | 2.905% | 2.148% | 0.702% |
-| 192² | VIVSIM | 0.1809 [0.1802, 0.1817] | 1.000× | 14.180% | 1.538% | 3.572% |
-| 192² | XLB | 4.6480 [4.6086, 4.6900] | 0.039× | 14.260% | 24.975% | 15.972% |
-| 384² | Warp-IBM | 1.7055 [1.6995, 1.7212] | 0.671× | 1.315% | 1.098% | 0.360% |
-| 384² | VIVSIM | 1.1442 [1.1414, 1.1484] | 1.000× | 6.917% | 0.782% | 1.766% |
-| 384² | XLB | 28.7819 [28.7645, 28.8647] | 0.040× | 14.370% | 24.950% | 20.937% |
-| 768² | Warp-IBM | 11.8915 [11.8377, 11.9415] | 1.212× | 0.616% | 0.554% | 0.195% |
-| 768² | VIVSIM | 14.4181 [14.3217, 14.4280] | 1.000× | 3.302% | 0.398% | 0.878% |
-| 768² | XLB | 200.8860 [200.7230, 201.0054] | 0.072× | 19.661% | 24.950% | 23.151% |
-
-VIVSIM was faster on the two smaller grids and had the smallest wall residual at every resolution. Warp-IBM had the lowest flow and torque errors at every resolution. **Equal in-plane size does not imply equal work.** XLB ran a 3D slab with eight physical and eight halo planes. Its defaults failed the coarse-grid check. The reported configuration used relaxation 0.25 and tolerance 0.
-
-**Time to meet all three error limits ↓** · Lowest measured median among passing grids. A dash means no tested grid passed. The thresholds are exploratory and apply separately to each error.
-
-| Maximum error per metric | Warp-IBM | VIVSIM | XLB |
+| 768² in-plane grid | Median time ↓ | Tangential L2 error ↓ | Wall RMS/U ↓ |
 |---|---:|---:|---:|
-| ≤ 5% | 0.6343 s (192²) | 14.4181 s (768²) | — |
-| ≤ 2% | 1.7055 s (384²) | — | — |
-| ≤ 1% | 11.8915 s (768²) | — | — |
+| Warp-IBM | **11.89 s** | **0.616%** | 0.554% |
+| VIVSIM (JAX baseline) | 14.42 s | 3.302% | **0.398%** |
+| Autodesk XLB | 200.89 s | 19.661% | 24.950% |
 
-**Peak unified memory** · No comparable measurement across solvers. [Solver revisions, error definitions and limitations](warp/examples/benchmarks/IBM.md#external-baselines) · [CSV with signed torque bias](warp/examples/benchmarks/ibm/comparison.csv)
+Archived runs on a shared GPU · 3,200 steps · 6 warm runs per solver. XLB used a 3D FP32 slab with adjusted IBM settings. The other two used 2D FP64 state.
 
-### Additional IBM checks
-
-| Archived test | Warp-IBM | VIVSIM (JAX) | Quantity |
-|---|---:|---:|---|
-| B01 · Startup Couette, Re = 32, 64² | 1.031% | 3.691% | Velocity profile relative L2 ↓ |
-| B01 · Startup Couette, Re = 32, 128² | 0.495% | 1.807% | Velocity profile relative L2 ↓ |
-| B01 · Startup Couette, Re = 32, 256² | 0.241% | 0.844% | Velocity profile relative L2 ↓ |
-| B02 · Fixed cylinder, Re = 100, 1024² | 1.46772 | 1.43555 | Mean drag coefficient |
-| B02 · Fixed cylinder, Re = 100, 1024² | 0.17131 | 0.16755 | Lift Strouhal number |
-| B03 · Flapping wing, 768², 32 poses | 2.120 ms | 6.618 ms | Batch time ↓ · transfers only |
-
-The cylinder values are observables, not errors. The time steps and outlets differed. XLB has no corresponding measurements in this table. [Additional test conditions and caveats](warp/examples/benchmarks/IBM.md#additional-ibm-checks)
-
-### Warp-only acceleration
-
-How much time does CUDA graph replay save for the same immersed boundary update? The baseline launches each Warp kernel directly. Both paths use FP64 and integrate a rotating annulus to the same physical time. The error column compares tangential velocity with an independent radial diffusion solution.
-
-**NVIDIA GB10 · CUDA 13 · shared GPU · 20 Dec 2026**
-
-Six alternating pairs per grid. Speedup = median direct time / median CUDA graph time. This separate run excludes host diagnostics and uses a different revision from B01b.
-
-| Grid | Steps | Direct (baseline) ↓ | CUDA graph ↓ | Speedup ↑ | Relative L2 error ↓ |
-|---|---:|---:|---:|---:|---:|
-| 192² | 800 | 0.4401 s | 0.3718 s | 1.18× | 2.905% |
-| 384² | 1,600 | 1.3329 s | 1.1758 s | 1.13× | 1.315% |
-| 768² | 3,200 | 10.0776 s | 9.6237 s | 1.05× | 0.616% |
-
-```bash
-python -m warp.examples.benchmarks.benchmark_ibm --gap 32 64 128 --basis catmull_rom
-```
-
-### Differentiable design
-
-- **Gradient accuracy.** Against centered differences at a log step of 0.001, the relative differences were 8.29e−6 for stiffness and 9.60e−8 for damping. [Run the check](warp/examples/benchmarks/IBM.md#gradient-check).
-- **Long-term response.** The lowest startup objective failed the late period check. An intermediate design passed and reduced later mean square displacement by 29.2% at this operating point. [Inspect the trajectories](warp/examples/benchmarks/IBM.md#spring-mounted-cylinder) or [run Notebook 14](recipes/14_cylinder_support_design_and_validation.ipynb).
+[All grids and accuracy targets](warp/examples/benchmarks/IBM.md#external-baselines) · [Other cases](warp/examples/benchmarks/IBM.md#additional-ibm-checks) · [CUDA graphs](warp/examples/benchmarks/IBM.md#paired-speed-test) · [Gradient checks](warp/examples/benchmarks/IBM.md#gradient-check)
 
 ## Fluid-structure interaction
 

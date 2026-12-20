@@ -42,9 +42,35 @@ The 19 Dec 2026 study compared three ways of enforcing the same rotating wall. A
 
 The XLB default IBM settings produced invalid populations at the step-200 check on the smallest grid. All XLB rows use relaxation 0.25 and tolerance 0 with the requested wall speed unchanged. Wall error remained near 25%. Differences in dimension, numerical method, precision and diagnostic overhead preclude an equal-work ranking or an isolated FP32 versus FP64 conclusion.
 
-[Read the nine measurements and tolerance screen](../../../README.md#external-solver-comparison). At each grid the relative rate is the ratio of the VIVSIM median to the candidate median. VIVSIM is the other 2D implementation with FP64 state. This normalization describes the observed rate of completing the specified integration, with no correction for accuracy or 3D work. Q1 and Q3 are the 25th and 75th percentiles of six synchronized warm times, not confidence bounds.
+### Measurements by grid
 
-The screen takes the lowest measured median over grids satisfying the threshold on tangential L2, wall RMS / U and absolute torque bias simultaneously. No interpolation or retuning was performed. Peak unified memory was not recorded under a common protocol.
+Gap widths of 32, 64 and 128 cells correspond to 800, 1,600 and 3,200 steps. The table reports seconds per integration. Lower time and errors are better. Higher relative rate is better.
+
+![Warm time and errors by grid](ibm/comparison.png)
+
+| Grid | Solver | Median [Q1, Q3] s ↓ | Relative rate ↑ | Tangential L2 ↓ | Wall RMS/U ↓ | Abs. torque bias ↓ |
+|---|---|---:|---:|---:|---:|---:|
+| 192² | Warp-IBM | 0.6343 [0.6319, 0.6348] | 0.285× | 2.905% | 2.148% | 0.702% |
+| 192² | VIVSIM | 0.1809 [0.1802, 0.1817] | 1.000× | 14.180% | 1.538% | 3.572% |
+| 192² | XLB | 4.6480 [4.6086, 4.6900] | 0.039× | 14.260% | 24.975% | 15.972% |
+| 384² | Warp-IBM | 1.7055 [1.6995, 1.7212] | 0.671× | 1.315% | 1.098% | 0.360% |
+| 384² | VIVSIM | 1.1442 [1.1414, 1.1484] | 1.000× | 6.917% | 0.782% | 1.766% |
+| 384² | XLB | 28.7819 [28.7645, 28.8647] | 0.040× | 14.370% | 24.950% | 20.937% |
+| 768² | Warp-IBM | 11.8915 [11.8377, 11.9415] | 1.212× | 0.616% | 0.554% | 0.195% |
+| 768² | VIVSIM | 14.4181 [14.3217, 14.4280] | 1.000× | 3.302% | 0.398% | 0.878% |
+| 768² | XLB | 200.8860 [200.7230, 201.0054] | 0.072× | 19.661% | 24.950% | 23.151% |
+
+At each grid the relative rate is the ratio of the VIVSIM median to the candidate median. VIVSIM is the other 2D implementation with FP64 state. This normalization describes the observed rate of completing the specified integration, with no correction for accuracy or 3D work. Q1 and Q3 are the 25th and 75th percentiles of six synchronized warm times, not confidence bounds.
+
+**Time to meet all three error limits ↓** · Lowest measured median among passing grids. A dash means no tested grid passed. The thresholds are exploratory and apply separately to each error.
+
+| Maximum error per metric | Warp-IBM | VIVSIM | XLB |
+|---|---:|---:|---:|
+| ≤ 5% | 0.6343 s (192²) | 14.4181 s (768²) | — |
+| ≤ 2% | 1.7055 s (384²) | — | — |
+| ≤ 1% | 11.8915 s (768²) | — | — |
+
+The three limits apply to tangential L2, wall RMS / U and absolute torque bias. No interpolation or retuning was performed. Peak unified memory was not recorded under a common protocol.
 
 Wall RMS combines tangential and normal residuals from 4,096 independent bilinear probes per circle and takes the worse circle. Torque bias is the signed relative difference between a control-volume angular momentum estimate and the radial reference torque. These metrics belong to the archived study. The public annulus command above runs Warp only.
 
@@ -67,7 +93,13 @@ These GB10 pilot studies use separate runs and revisions. The annulus CSV covers
 
 The regularized wall region affects the nearest velocity samples. Small profile errors alone do not validate local shear. Lattice viscosity also changed with resolution.
 
-**Fixed cylinder (19 Dec 2026).** Re = 100, 32 cells per diameter, 1024² grid. The [summary](../../../README.md#additional-ibm-checks) uses the last 60 of 360 convective time units. Warp-IBM advanced 57,600 steps and VIVSIM 230,400 with different outlet treatments. Lift half-ranges were 0.35665 and 0.37225, respectively. There was no independent same-domain reference or comparable timing protocol.
+| Two-way checks | Warp-IBM | VIVSIM (JAX) | Quantity |
+|---|---:|---:|---|
+| B02 · Fixed cylinder, Re = 100, 1024² | 1.46772 | 1.43555 | Mean drag coefficient |
+| B02 · Fixed cylinder, Re = 100, 1024² | 0.17131 | 0.16755 | Lift Strouhal number |
+| B03 · Flapping wing, 768², 32 poses | 2.120 ms | 6.618 ms | Batch time ↓ · transfers only |
+
+**Fixed cylinder (19 Dec 2026).** Re = 100, 32 cells per diameter, 1024² grid. The table uses the last 60 of 360 convective time units. Warp-IBM advanced 57,600 steps and VIVSIM 230,400 with different outlet treatments. Lift half-ranges were 0.35665 and 0.37225, respectively. There was no independent same-domain reference or comparable timing protocol.
 
 **Flapping-wing transfer (17 Dec 2026).** Each FP64 batch clears the grid, samples and spreads 262 markers for each of 32 poses at 128 cells per chord. The reported time is the median of six process medians per implementation, each with three warmups and nine timed batches. Warp used CUDA graphs and reused buffers. VIVSIM used JAX JIT with lax.map, rebuilt stencils and returned fresh arrays. Geometry generation, fluid advancement and host readback were excluded. The 288 MiB dense output per batch is not a peak memory measurement.
 
