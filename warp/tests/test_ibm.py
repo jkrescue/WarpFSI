@@ -15,6 +15,7 @@ from warp.examples.ibm import (
     example_identify,
     example_mixer,
     example_spin,
+    example_support,
     example_tandem,
     example_torus,
 )
@@ -688,6 +689,22 @@ def test_volume_flow(test, device):
 
 
 class TestIBM(unittest.TestCase):
+    def test_support_screen(self):
+        # Equal amplitudes and frequencies do not imply regular periods.
+        row = {"cycles": 9, "period_cv": 0.01, "amplitude": 0.1, "frequency": 0.15}
+        check = example_support.assess_windows
+        self.assertTrue(check([row, row], example_support.LIMITS)["passed"])
+        irregular = {**row, "period_cv": 0.08}
+        self.assertFalse(check([row, irregular], example_support.LIMITS)["passed"])
+        with self.assertRaises(ValueError):
+            example_support.assess(np.zeros((10, 5)), [1.0, 1.0])
+
+    def test_support_bounds(self):
+        x = example_support.projected(np.zeros(2), 0.1, np.array([1.0, -1.0]))
+        np.testing.assert_allclose(np.exp(x), [0.9, 1.1])
+        with self.assertRaises(ValueError):
+            example_support.projected(x, 0.1, np.array([np.nan, 0.0]))
+
     def test_strip_momentum(self):
         # A uniform acceleration balances a constant pressure gradient.
         before = np.zeros((2, 12, 10))

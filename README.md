@@ -2,10 +2,10 @@
 
 [![Warp](https://img.shields.io/badge/Warp-1.21.0.dev0-548000?style=flat-square&logo=nvidia&logoColor=white)](VERSION.md)
 [![Python](https://img.shields.io/badge/Python-3.11%2B-326b9b?style=flat-square&logo=python&logoColor=white)](pyproject.toml)
-[![Jupyter](https://img.shields.io/badge/Jupyter-13%20recipes-cc5116?style=flat-square&logo=jupyter&logoColor=white)](#gpu-recipes)
+[![Jupyter](https://img.shields.io/badge/Jupyter-14%20recipes-cc5116?style=flat-square&logo=jupyter&logoColor=white)](#gpu-recipes)
 [![License](https://img.shields.io/badge/License-Apache%202.0-3768a6?style=flat-square)](LICENSE.md)
 
-[Installation](#build) · [Quickstart](#quickstart) · [Fluid–structure interaction](#fluid-structure-interaction) · [Notebooks](#gpu-recipes) · [Examples](#running-examples) · [API](#api-guide) · [中文研究说明](recipes/README.md)
+[Installation](#build) · [Quickstart](#quickstart) · [Fluid–structure interaction](#fluid-structure-interaction) · [Notebooks](#gpu-recipes) · [Benchmarks](#benchmarks) · [Examples](#running-examples) · [API](#api-guide) · [中文研究说明](recipes/README.md)
 
 [![Two immersed hydrofoils with prescribed heave and pitch. Dots mark the moving boundaries. Colors show signed vorticity.](recipes/assets/tandem.gif)](recipes/05_tandem_foil_phase_and_wake_interference.ipynb)
 
@@ -34,12 +34,14 @@ uv venv --python 3.12
 source .venv/bin/activate
 uv run build_lib.py
 uv pip install -e .
+# CUDA 13. For CUDA 12 use cupy-cuda12x instead.
+uv pip install cupy-cuda13x
 python -m unittest warp.tests.test_ibm
 ```
 
-- **Linux ARM64** · Tested on GB10 with CUDA 13.0. Use this checkout for all thirteen recipes. The [previous wheel](https://github.com/jkrescue/WarpFSI/releases/tag/ibm-2026.12.1) predates the disk example.
+- **Linux ARM64** · Tested on GB10 with CUDA 13.0. Use this checkout for all fourteen recipes. The [previous wheel](https://github.com/jkrescue/WarpFSI/releases/tag/ibm-2026.12.1) predates the disk example.
 - **Linux x86-64** · Build on the target machine using the same commands. Hardware validation is pending.
-- **CPU only** · Replace the build command with `uv run build_lib.py --no-cuda` and use `--device cpu` for the simulation scripts.
+- **CPU only** · Skip CuPy, replace the build command with `uv run build_lib.py --no-cuda` and use `--device cpu` for the simulation scripts.
 
 ## Quickstart
 
@@ -102,16 +104,10 @@ The 96-step GB10 run gives approximately `3.2633 -> 2.1313`. The input acts on t
 
 ## GPU recipes
 
-Launch JupyterLab from the checkout. Open any notebook in [`recipes/`](recipes/) with the current Python kernel and run all cells. Each starts independently on `cuda:0`. Allow several minutes for the wake studies and at least 600 MiB of temporary space for the foil comparison. The extended grid study in 02 adds seven long runs.
-
-- **Complex flows** · [Vortex impact on a slotted screen](recipes/09_vortex_impact_on_slotted_screen.ipynb) and [baffled tank startup](recipes/10_baffled_tank_rotor_work_and_swirl.ipynb) use a periodic box and prescribed walls. Both are forward studies.
-- **Two-way coupling** · [Spring-mounted cylinder](recipes/04_cylinder_vibration_and_wake_frequency.ipynb) lets the wake drive the body. [Rotor spin-down](recipes/13_free_rotor_inertia_design.ipynb) closes the 3D torque feedback loop.
-- **Differentiable design** · [Shape optimization](recipes/06_ellipse_vibration_shape_optimization.ipynb), [actuation](recipes/07_disk_force_and_torque_control.ipynb) and [parameter inference](recipes/08_identify_stiffness_viscosity_and_inflow.ipynb) differentiate the coupled response.
+After the [CUDA build](#build), launch JupyterLab from the checkout. Open any notebook in [`recipes/`](recipes/) with the current Python kernel and run all cells. Each starts independently on `cuda:0`. Allow several minutes for the wake studies and at least 600 MiB of temporary space for the foil comparison. The extended grid study in 02 adds seven long runs.
 
 ```bash
 uv pip install jupyterlab ipykernel matplotlib
-# Recipes 02–05 and 09–13 use the FFT pressure backend. Use cupy-cuda12x for CUDA 12.
-uv pip install cupy-cuda13x
 python -m jupyterlab
 ```
 
@@ -130,10 +126,23 @@ python -m jupyterlab
 | [<img src="recipes/assets/torus.png" width="265" alt="Tilted ring and axial velocity section">](recipes/11_tilted_torus_surface_leakage.ipynb)<br>[11 · Tilted torus and surface leakage](recipes/11_tilted_torus_surface_leakage.ipynb) | Resolve a 3D viscous startup with an implicit wall | Check normal slip at 6,144 points and compare three grids |
 | [<img src="recipes/assets/spin.png" width="265" alt="Spinning sphere and exterior sensors">](recipes/12_spinning_sphere_speed_inference.ipynb)<br>[12 · Spinning sphere speed inference](recipes/12_spinning_sphere_speed_inference.ipynb) | Infer equatorial speed from exterior swirl | Verify the full derivative and perturb the observation |
 | [<img src="recipes/assets/coast.png" width="265" alt="Opposite angular impulses and speed decay">](recipes/13_free_rotor_inertia_design.ipynb)<br>[13 · Free rotor inertia design](recipes/13_free_rotor_inertia_design.ipynb) | Let fluid torque slow a sphere on a fixed shaft | Audit impulse and energy, verify inertia sensitivity and transfer a design to 96³ |
+| [<img src="recipes/assets/support_response.png" width="265" alt="Late cylinder displacement">](recipes/14_cylinder_support_design_and_validation.ipynb)<br>[14 · Spring and damper design](recipes/14_cylinder_support_design_and_validation.ipynb) | Differentiate a two-way cylinder response | Check feasible derivatives and compare two late windows |
+
+## Benchmarks
+
+[Protocol, timings and limitations](warp/examples/benchmarks/IBM.md) · [GPU benchmark source](warp/examples/benchmarks/benchmark_ibm.py)
+
+```bash
+python -m warp.examples.benchmarks.benchmark_ibm --gap 32
+python -m warp.examples.ibm.example_support --validate runs/support
+```
+
+- **Rotating annulus** checks tangential velocity against a radial diffusion solution and times six CUDA graph replays. Start here for a quick GPU check. On GB10, tangential L2 error fell from 2.905% at 192² to 0.616% at 768².
+- **Support design** uses a longer, checkpointed optimization and three 115,200-step trajectories. On GB10 the lowest startup objective failed the late period check. An intermediate design passed and reduced late mean square displacement by 29.2% at this operating point. [Notebook 14](recipes/14_cylinder_support_design_and_validation.ipynb) separates the gradient check from the optional long runs.
 
 ## Running examples
 
-From the checkout, run any simulation below. The first two commands form a pair. The first writes 72 flow snapshots to a new directory and the second renders the animation. The remaining examples print their numerical results.
+From the checkout, run any simulation below. The first two commands form a pair. The first writes 72 flow snapshots to a new directory and the second renders the animation. The remaining examples print their numerical results. The FFT examples and benchmarks require [CuPy](#build) on GPU.
 
 ```bash
 python -m warp.examples.ibm.example_tandem runs/tandem --device cuda:0
