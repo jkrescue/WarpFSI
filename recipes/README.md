@@ -1,6 +1,6 @@
 # Warp 浸入边界与可微流固耦合
 
-[安装与运行](../README.md#build) · [算例环境](../README.md#gpu-recipes) · [接口源码](../warp/ibm.py) · [基准测试](../warp/examples/benchmarks/IBM.md)
+[安装与运行](../README.md#build) · [算例环境](../README.md#gpu-recipes) · [自定义边界定律](../docs/domain_modules/ibm.rst) · [接口源码](../warp/ibm.py) · [基准测试](../warp/examples/benchmarks/IBM.md)
 
 在仓库根目录启动 JupyterLab，进入 `recipes/`。每个 Notebook 都可单独从头运行，默认使用 `cuda:0`。图片保存在 `assets/`，命令行示例位于 [warp/examples/ibm](../warp/examples/ibm)。
 

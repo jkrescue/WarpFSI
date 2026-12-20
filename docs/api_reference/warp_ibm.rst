@@ -4,6 +4,9 @@ warp.ibm
 .. automodule:: warp.ibm
    :no-members:
 
+See :doc:`Building a custom immersed boundary law <../domain_modules/ibm>`
+for a runnable example with a user-defined marker kernel.
+
 .. currentmodule:: warp.ibm
 
 API

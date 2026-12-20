@@ -189,6 +189,8 @@ python -m warp.examples.ibm.example_coast --device cuda:0
 
 ## API guide
 
+[Build a custom immersed boundary law](docs/domain_modules/ibm.rst) · Write a normal-drag kernel for an inclined screen, pair it with grid transfers and verify the gradient of the total impulse.
+
 | Task | Warp entry points | Convention |
 |---|---|---|
 | Define a staggered grid | [`make_grid_2d`](warp/_src/ibm/transfer.py) | Face velocities have shape `(2, nx, ny)`. Positions and impulses have shape `(markers, 2)`. |

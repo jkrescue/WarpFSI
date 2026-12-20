@@ -300,6 +300,7 @@ and an Ampere or newer GPU.
 
     domain_modules/sparse
     domain_modules/fem
+    domain_modules/ibm
     domain_modules/render
 
 .. toctree::
