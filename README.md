@@ -91,7 +91,9 @@ Keep the full stencil inside x. The y direction wraps periodically. Supply quadr
 
 ## Benchmarks
 
-**Rotating annulus · Re = 40 · NVIDIA GB10.** VIVSIM was fastest at 192² and 384². At **768²**, Warp-IBM finished in **11.89 s** versus 14.42 s for VIVSIM, with lower tangential velocity error but higher wall velocity error.
+**Rotating annulus · Re = 40 · NVIDIA GB10.** The inner cylinder starts rotating while the outer cylinder stays fixed. This tests how well the immersed walls drive the fluid and enforce no slip.
+
+**↓ Lower is better** for all three columns. Tangential L2 measures relative velocity error in the gap against a radial diffusion solution. Wall RMS/U measures the larger of the two walls’ RMS velocity errors relative to the inner wall speed.
 
 | 768² in-plane grid | Median time ↓ | Tangential L2 error ↓ | Wall RMS/U ↓ |
 |---|---:|---:|---:|
@@ -99,7 +101,15 @@ Keep the full stencil inside x. The y direction wraps periodically. Supply quadr
 | VIVSIM (JAX baseline) | 14.42 s | 3.302% | **0.398%** |
 | Autodesk XLB | 200.89 s | 19.661% | 24.950% |
 
-Archived runs on a shared GPU · 3,200 steps · 6 warm runs per solver. XLB used a 3D FP32 slab with adjusted IBM settings. The other two used 2D FP64 state.
+VIVSIM was fastest at 192² and 384². At 768², Warp-IBM was fastest and had the lowest flow error. VIVSIM had the lowest wall error at all three resolutions.
+
+*Archived runs on a shared GB10 · 3,200 steps at 768² · 6 warm runs per solver.* Warp-IBM and VIVSIM used 2D FP64 state. XLB used a 3D FP32 slab with adjusted IBM settings, so the same in-plane grid entails different workloads.
+
+**Other cases · Warp-IBM vs. VIVSIM (JAX)**
+
+- **Startup Couette flow** (Re = 32, 256²) · One plate starts moving. Velocity profile error against the analytic solution was **0.241% vs. 0.844%** ↓.
+- **Cylinder wake** (Re = 100, 1024²) · The vortex shedding frequency from lift gave Strouhal numbers of **0.17131 vs. 0.16755**. These are physical observations without an accuracy ranking.
+- **Flapping wing** (768², 32 poses) · Gathering and spreading 262 markers per pose took **2.120 vs. 6.618 ms** ↓ per batch, excluding fluid advancement.
 
 [All grids and accuracy targets](warp/examples/benchmarks/IBM.md#external-baselines) · [Other cases](warp/examples/benchmarks/IBM.md#additional-ibm-checks) · [CUDA graphs](warp/examples/benchmarks/IBM.md#paired-speed-test) · [Gradient checks](warp/examples/benchmarks/IBM.md#gradient-check)
 
