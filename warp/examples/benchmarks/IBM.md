@@ -24,7 +24,7 @@ Warm up each path, then alternate which runs first in six pairs. Synchronize the
 
 GB10 · Linux ARM64 · CUDA 13 · driver 580.126.09 · shared GPU · 20 Dec 2026. The solver uses [revision e6e886d](https://github.com/jkrescue/WarpFSI/tree/e6e886d5142339bbec63f021f59ee895b27ff954) with the paired timing harness in this checkout. Seconds per complete integration, median [Q1, Q3]. [All 36 measurements](ibm/replay.json). The JSON keys `eager_seconds` and `seconds` hold direct and replay times respectively. Use an idle GPU for release comparisons.
 
-| Grid | Tangential L2 | Radial RMS / U | Direct (s) | Replay (s) | Speedup |
+| Grid | Tangential L2 ↓ | Radial RMS / U ↓ | Direct (s) ↓ | Replay (s) ↓ | Speedup ↑ |
 |---|---:|---:|---:|---:|---:|
 | 192² | 2.905% | 0.1132% | 0.4401 [0.4400, 0.4401] | 0.3718 [0.3718, 0.3719] | 1.18× |
 | 384² | 1.315% | 0.0453% | 1.3329 [1.3326, 1.3331] | 1.1758 [1.1757, 1.1762] | 1.13× |
@@ -42,11 +42,13 @@ The 19 Dec 2026 study compared three ways of enforcing the same rotating wall. A
 
 The XLB default IBM settings produced invalid populations at the step-200 check on the smallest grid. All XLB rows use relaxation 0.25 and tolerance 0 with the requested wall speed unchanged. Wall error remained near 25%. Differences in dimension, numerical method, precision and diagnostic overhead preclude an equal-work ranking or an isolated FP32 versus FP64 conclusion.
 
-[Read the nine measurements and tolerance screen](../../../README.md#external-solver-comparison). The screen takes the lowest measured median over grids satisfying the threshold on tangential L2, wall RMS / U and absolute torque bias simultaneously. No interpolation or retuning was performed. Peak unified memory was not recorded under a common protocol.
+[Read the nine measurements and tolerance screen](../../../README.md#external-solver-comparison). At each grid the relative rate is the ratio of the VIVSIM median to the candidate median. VIVSIM is the other 2D implementation with FP64 state. This normalization describes the observed rate of completing the specified integration, with no correction for accuracy or 3D work. Q1 and Q3 are the 25th and 75th percentiles of six synchronized warm times, not confidence bounds.
+
+The screen takes the lowest measured median over grids satisfying the threshold on tangential L2, wall RMS / U and absolute torque bias simultaneously. No interpolation or retuning was performed. Peak unified memory was not recorded under a common protocol.
 
 Wall RMS combines tangential and normal residuals from 4,096 independent bilinear probes per circle and takes the worse circle. Torque bias is the signed relative difference between a control-volume angular momentum estimate and the radial reference torque. These metrics belong to the archived study. The public annulus command above runs Warp only.
 
-[Summary CSV](ibm/comparison.csv) uses fractions for errors and seconds for times. To redraw the [comparison](ibm/comparison.png), install Matplotlib and run `python warp/examples/benchmarks/ibm/plot.py` from the checkout. The third-party adapters and raw fields are outside this repository. The plot reproduces the summary, not a new three-solver run.
+[Summary CSV](ibm/comparison.csv) uses fractions for errors and seconds for times. To redraw the [comparison](ibm/comparison.png), install Matplotlib and run `python warp/examples/benchmarks/ibm/plot.py` from the checkout. The third-party adapters and raw fields are outside this repository. The chart displays absolute torque bias and logarithmic vertical axes. The CSV retains the sign. Regenerating the figure does not run the solvers.
 
 ## Additional IBM checks
 
@@ -54,7 +56,7 @@ These GB10 pilot studies use separate runs and revisions. The annulus CSV covers
 
 **Startup Couette flow (17 Dec 2026).** Two immersed plates, gap H, periodic square of side 2H, Re = 32, νt/H² = 0.25. The reference is the transient analytic velocity profile. Disabling IBM left all six controls at rest. The near-wall shear estimate uses the three nearest layers. The impulse estimate divides the total reaction by twice the plate length and the time step because both sides are wetted.
 
-| Solver | H in cells | Profile L2 | Near-wall shear bias | Impulse shear bias |
+| Solver | H in cells | Profile L2 ↓ | Near-wall shear bias (closer to 0) | Impulse shear bias (closer to 0) |
 |---|---:|---:|---:|---:|
 | Warp-IBM | 32 | 1.031% | +25.676% | +0.425% |
 | VIVSIM | 32 | 3.691% | -54.432% | +1.971% |

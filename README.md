@@ -95,51 +95,57 @@ Keep the full stencil inside x. The y direction wraps periodically. Supply quadr
 
 ### External solver comparison
 
-**Three flow cases on NVIDIA GB10.** The rotating annulus has three-way timings at three resolutions. Startup Couette flow and cylinder shedding have two-way physical checks. A separate flapping-wing test times marker transfers only. These archived runs predate the current API.
+**GB10 · 3 flow cases + 1 operator test.** Only the rotating annulus has three-way timings. All results are archived measurements from earlier revisions.
 
-**Rotating annulus · Re = 40.** A rotating inner wall drives initially still fluid inside a fixed outer wall. All runs use four IBM corrections per step and end at νt/H² = 0.025. Compare the flow against an independent radial solution and the wall velocity against prescribed motion.
+**B01b · Rotating annulus startup.** A moving inner wall drives fluid initially at rest. The stationary outer wall tests leakage and slip. The table compares time to the same physical endpoint and accuracy against an independent radial solution.
 
-- **[Warp-IBM 037f4de](https://github.com/jkrescue/WarpFSI/tree/037f4de94c4934d30fcdd19791b985a50dd169c0)** · 2D staggered projection, FP64, cubic transfer, per-step host diagnostics.
-- **[VIVSIM](https://github.com/haimingz/vivsim/tree/fb84b12f02e18f3b9dfdf738d6a1a318d81539f9)** · JAX + IBM, 2D D2Q9 lattice Boltzmann, FP64 state.
-- **[Autodesk XLB](https://github.com/Autodesk/XLB/tree/f81f882dfc3395552308b56508ba8f28e8cd4ab3)** · native IBM stepper on Warp, FP32 D3Q27, eight physical planes plus eight halo planes. Default settings failed the coarse-grid check. Reported runs use relaxation 0.25 and tolerance 0.
+| Test condition | Configuration |
+|---|---|
+| Hardware | NVIDIA GB10, shared GPU · driver 580.126.09 · 19 Dec 2026 |
+| Physics | Re = 40 · radius ratio 0.5 · νt/H² = 0.025 · 4 IBM corrections per step |
+| Scale | Gap H = 32 / 64 / 128 cells · in-plane grid = 6H × 6H · 800 / 1,600 / 3,200 steps |
+| Timing | 1 warmup per process · 6 synchronized runs per solver and grid · all solver orders · in-loop diagnostics included |
+| Baselines | **VIVSIM** (JAX, D2Q9, FP64 state) sets 1× at each grid. **Autodesk XLB** uses native Warp IBM (D3Q27, FP32). |
+| Tested implementation | Warp-IBM 037f4de · 2D staggered projection · cubic transfer · FP64 |
 
-Median synchronized warm time on a shared GB10, 19 Dec 2026. Grid sizes are in-plane. Lower errors and smaller absolute torque bias are better.
+**↓ Lower is better · ↑ Higher is better.** Relative rate = VIVSIM median time / solver median time at the same in-plane grid. A value of 0.50× means twice the elapsed time. Error columns are percentages. Torque uses absolute bias.
 
-| Solver | Grid | Time (s) | Tangential L2 | Wall RMS / U | Torque bias |
-|---|---:|---:|---:|---:|---:|
-| Warp-IBM | 192² | 0.6343 | 2.905% | 2.148% | +0.702% |
-| Warp-IBM | 384² | 1.7055 | 1.315% | 1.098% | +0.360% |
-| Warp-IBM | 768² | 11.8915 | 0.616% | 0.554% | +0.195% |
-| VIVSIM | 192² | 0.1809 | 14.180% | 1.538% | +3.572% |
-| VIVSIM | 384² | 1.1442 | 6.917% | 0.782% | +1.766% |
-| VIVSIM | 768² | 14.4181 | 3.302% | 0.398% | +0.878% |
-| XLB | 192² | 4.6480 | 14.260% | 24.975% | -15.972% |
-| XLB | 384² | 28.7819 | 14.370% | 24.950% | -20.937% |
-| XLB | 768² | 200.8860 | 19.661% | 24.950% | -23.151% |
+![Rotating annulus on GB10. Median time with interquartile range and three error metrics by in-plane grid. Lower is better in all panels.](warp/examples/benchmarks/ibm/comparison.png)
 
-VIVSIM was fastest on the two smaller grids and had the lowest wall residual throughout. Warp-IBM was fastest on the largest grid and had the smallest flow error and torque bias throughout. XLB's slab workload, precision and wall residual differ substantially. These are configuration-specific times, not a ranking at equal accuracy.
+| Grid | Solver | Median [Q1, Q3] s ↓ | Relative rate ↑ | Tangential L2 ↓ | Wall RMS/U ↓ | Abs. torque bias ↓ |
+|---|---|---:|---:|---:|---:|---:|
+| 192² | Warp-IBM | 0.6343 [0.6319, 0.6348] | 0.285× | 2.905% | 2.148% | 0.702% |
+| 192² | VIVSIM | 0.1809 [0.1802, 0.1817] | 1.000× | 14.180% | 1.538% | 3.572% |
+| 192² | XLB | 4.6480 [4.6086, 4.6900] | 0.039× | 14.260% | 24.975% | 15.972% |
+| 384² | Warp-IBM | 1.7055 [1.6995, 1.7212] | 0.671× | 1.315% | 1.098% | 0.360% |
+| 384² | VIVSIM | 1.1442 [1.1414, 1.1484] | 1.000× | 6.917% | 0.782% | 1.766% |
+| 384² | XLB | 28.7819 [28.7645, 28.8647] | 0.040× | 14.370% | 24.950% | 20.937% |
+| 768² | Warp-IBM | 11.8915 [11.8377, 11.9415] | 1.212× | 0.616% | 0.554% | 0.195% |
+| 768² | VIVSIM | 14.4181 [14.3217, 14.4280] | 1.000× | 3.302% | 0.398% | 0.878% |
+| 768² | XLB | 200.8860 [200.7230, 201.0054] | 0.072× | 19.661% | 24.950% | 23.151% |
 
-**Cost at a specified tolerance.** Requiring all three errors to stay within 5% gives 0.6343 s for Warp-IBM (192²) and 14.4181 s for VIVSIM (768²). XLB did not meet the threshold. At 2%, only Warp-IBM passed (384², 1.7055 s at the lowest passing resolution). This screen covers only the sampled grids.
+VIVSIM was faster on the two smaller grids and had the smallest wall residual at every resolution. Warp-IBM had the lowest flow and torque errors at every resolution. **Equal in-plane size does not imply equal work.** XLB ran a 3D slab with eight physical and eight halo planes. Its defaults failed the coarse-grid check. The reported configuration used relaxation 0.25 and tolerance 0.
 
-**Peak memory** was not measured consistently across the three solvers. No memory ranking is available. [Protocol, revisions and limitations](warp/examples/benchmarks/IBM.md#external-baselines) · [Timing quartiles and errors](warp/examples/benchmarks/ibm/comparison.csv)
+**Time to meet all three error limits ↓** · Lowest measured median among passing grids. A dash means no tested grid passed. The thresholds are exploratory and apply separately to each error.
 
-<details>
-<summary>View the three-grid comparison chart</summary>
+| Maximum error per metric | Warp-IBM | VIVSIM | XLB |
+|---|---:|---:|---:|
+| ≤ 5% | 0.6343 s (192²) | 14.4181 s (768²) | — |
+| ≤ 2% | 1.7055 s (384²) | — | — |
+| ≤ 1% | 11.8915 s (768²) | — | — |
 
-[![Historical GB10 study comparing warm time, tangential error and wall velocity error on three grids](warp/examples/benchmarks/ibm/comparison.png)](warp/examples/benchmarks/IBM.md#external-baselines)
-
-</details>
+**Peak unified memory** · No comparable measurement across solvers. [Solver revisions, error definitions and limitations](warp/examples/benchmarks/IBM.md#external-baselines) · [CSV with signed torque bias](warp/examples/benchmarks/ibm/comparison.csv)
 
 ### Additional IBM checks
 
 | Archived test | Warp-IBM | VIVSIM (JAX) | Quantity |
 |---|---:|---:|---|
-| Startup Couette, Re = 32, 64² | 1.031% | 3.691% | Velocity profile relative L2 |
-| Startup Couette, Re = 32, 128² | 0.495% | 1.807% | Velocity profile relative L2 |
-| Startup Couette, Re = 32, 256² | 0.241% | 0.844% | Velocity profile relative L2 |
-| Fixed cylinder, Re = 100, 1024² | 1.46772 | 1.43555 | Mean drag coefficient |
-| Fixed cylinder, Re = 100, 1024² | 0.17131 | 0.16755 | Lift Strouhal number |
-| Flapping wing, 768², 32 poses | 2.120 ms | 6.618 ms | Transfer batch only, no flow step |
+| B01 · Startup Couette, Re = 32, 64² | 1.031% | 3.691% | Velocity profile relative L2 ↓ |
+| B01 · Startup Couette, Re = 32, 128² | 0.495% | 1.807% | Velocity profile relative L2 ↓ |
+| B01 · Startup Couette, Re = 32, 256² | 0.241% | 0.844% | Velocity profile relative L2 ↓ |
+| B02 · Fixed cylinder, Re = 100, 1024² | 1.46772 | 1.43555 | Mean drag coefficient |
+| B02 · Fixed cylinder, Re = 100, 1024² | 0.17131 | 0.16755 | Lift Strouhal number |
+| B03 · Flapping wing, 768², 32 poses | 2.120 ms | 6.618 ms | Batch time ↓ · transfers only |
 
 The cylinder values are observables, not errors. The time steps and outlets differed. XLB has no corresponding measurements in this table. [Additional test conditions and caveats](warp/examples/benchmarks/IBM.md#additional-ibm-checks)
 
@@ -149,9 +155,9 @@ How much time does CUDA graph replay save for the same immersed boundary update?
 
 **NVIDIA GB10 · CUDA 13 · shared GPU · 20 Dec 2026**
 
-Median of six alternating pairs per grid. Lower time and error are better.
+Six alternating pairs per grid. Speedup = median direct time / median CUDA graph time. This separate run excludes host diagnostics and uses a different revision from B01b.
 
-| Grid | Steps | Direct | CUDA graph | Speedup | Relative L2 error |
+| Grid | Steps | Direct (baseline) ↓ | CUDA graph ↓ | Speedup ↑ | Relative L2 error ↓ |
 |---|---:|---:|---:|---:|---:|
 | 192² | 800 | 0.4401 s | 0.3718 s | 1.18× | 2.905% |
 | 384² | 1,600 | 1.3329 s | 1.1758 s | 1.13× | 1.315% |
